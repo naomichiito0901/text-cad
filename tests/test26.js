@@ -163,10 +163,10 @@ fs.mkdirSync(S, { recursive: true });
   check('工程1: 読み取り専用 (入力欄ではない)', (await p.$('#ft-details textarea, #ft-details input')) === null);
   await p.click('[data-act="copy-features"]'); await p.waitForTimeout(300);
   check('工程1: コピーボタンで、展開結果がコピーされる', (await p.evaluate(() => window.__cad.lastCopied)) === txt && /コピーしました|コピーできませんでした/.test((await p.textContent('[data-act="copy-features"]')) || ''));
-  // 展開結果をそのまま features: として読める (書き方の確認) → 今は図面につなげていないので、その旨のメッセージが出る
-  await p.evaluate(async (t) => { const A = window.__cad; const spec = A.jsyaml.load(t); A.parseFeatures(spec.features, 'features'); }, txt);
-  await p.fill('#editor', head.replace(/parts:\n$/, '') + txt + '\n'); await p.waitForTimeout(700);
-  check('features: だけを書くと、書き方を確認したうえで、まだ図面につなげていないことを知らせる', /の書き方を確認しました/.test((await p.textContent('#error')) || '') && /parts: をお使いください/.test((await p.textContent('#error')) || ''), `(${((await p.textContent('#error')) || '').slice(0, 80)})`);
+  // 展開結果をコピーして features: として貼り付けると、そのまま使える (5-3a からは、図面・3D 表示まで作れる)
+  await p.fill('#editor', head.replace(/parts:\n$/, '') + txt + '\n'); await p.waitForTimeout(2500);
+  const pasted = await p.evaluate(() => { const A = window.__cad; return { err: document.getElementById('error').textContent, ok: !!A.wf && A.wf.drawings.every((d) => d.d.state === 'done') }; });
+  check('展開結果を features: として貼り付けると、エラーなく図面まで作られる', pasted.err === '' && pasted.ok, JSON.stringify(pasted));
 
   console.log(`部品 ${parts} 件: 体積の差 最大 ${worstV.toExponential(2)} / 表面積の差 最大 ${worstA.toExponential(2)} / 形の差の体積比 最大 ${worstD.toExponential(2)}`);
   console.log('ERRORS', errs);
