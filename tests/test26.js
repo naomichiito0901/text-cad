@@ -122,6 +122,22 @@ fs.mkdirSync(S, { recursive: true });
   r = await ft([...base, { hole: { on: { normal: '+z', z: 40 }, at: [10, 15], diameter: 8 } }]);
   check('穴 φ8 を {normal: +z, z: 40} の面にあける: 体積 24000 − π×16×40', !r.error && near(r.volume, 24000 - Math.PI * 16 * 40), r.error || r.volume);
 
+  // README の例
+  const readme = await p.evaluate(async () => {
+    const A = window.__cad;
+    const spec = A.jsyaml.load(`features:
+  - sketch: {id: base, plane: XY, at: 0, origin: [0, 0], rect: [80, 50], corner_radius: 5}
+  - extrude: {id: body, sketch: base, depth: 12}
+  - hole: {on: body.top, at: [15, 15], diameter: 6.6, cbore_d: 11, cbore_depth: 6.5}
+  - chamfer: {edges: {of: top}, distance: 0.5}
+  - cut: {sketch: {plane: XY, at: top, origin: [40, 25], slot: {width: 8, length: 28}}, direction: down, through: true}
+`);
+    try { const r = await A.kernel.call('buildFeatures', { parts: [{ key: null, features: A.parseFeatures(spec.features, 'features'), placements: null }] }); return r.parts[0]; } catch (e) { return { error: String(e.message || e) }; }
+  });
+  const slotV = ((28 - 8) * 8 + Math.PI * 16) * 12; // 長穴 (全長 28・幅 8) の貫通
+  check('README の例が作れる: 外形 80 × 50 × 12、有効な 1 立体', !readme.error && readme.valid && readme.solids === 1 && near(readme.bbox[1][0], 80) && near(readme.bbox[1][2], 12), readme.error || '');
+  check('README の例: 体積が、板 − 座ぐり穴 − 長穴 − 面取りの分だけ少ない', !readme.error && readme.volume < (80 * 50 - (4 - Math.PI) * 25) * 12 - slotV && readme.volume > (80 * 50 - (4 - Math.PI) * 25) * 12 - slotV - 1500, readme.error || readme.volume);
+
   /* ---- 書き方の誤り (エラー表示) ---- */
   const errCase = async (name, items, re) => { const x = await ft(items); check(`エラー: ${name}`, !!x.error && re.test(x.error), `(${(x.error || '成功してしまった').slice(0, 110)})`); };
   await errCase('面の名前が違う', [...base, { hole: { on: 'ue', at: [5, 5], diameter: 3 } }], /面の名前「ue」は top \/ bottom \/ front \/ back \/ left \/ right/);
