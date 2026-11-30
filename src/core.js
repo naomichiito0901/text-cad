@@ -259,18 +259,8 @@ function parseInsts(spec, defs) {
   if (!insts.length) fail('assembly に配置する部品がありません');
   return insts;
 }
-/* 部品定義(components)と配置(assembly)を、ワールド座標の形状に展開する */
-function parseAssembly(spec) {
-  const comps = spec.components;
-  if (!isObj(comps) || !Object.keys(comps).length) fail('components: は「部品キー: {title, material, parts}」の形式で書いてください');
-  const defs = new Map();
-  Object.keys(comps).forEach((key, i) => {
-    const c = comps[key];
-    if (!isObj(c)) fail(`components の「${key}」は {title, material, parts} の形式で書いてください`);
-    if (!Array.isArray(c.parts)) fail(`components の「${key}」に parts: の一覧が必要です`);
-    defs.set(key, { key, n: i + 1, title: sstr(c.title) || key, material: sstr(c.material), drawing_no: sstr(c.drawing_no), mech: parseParts(c.parts, `components.${key}.parts`) });
-  });
-  const insts = parseInsts(spec, defs);
+/* 配置 (回転・移動) を付けた、ワールド座標の箱と円柱 */
+function placeInsts(defs, insts) {
   const boxes = [], cyls = [];
   insts.forEach((ins) => {
     const rot = ROT[ins.rotate], def = defs.get(ins.part);
@@ -297,6 +287,21 @@ function parseAssembly(spec) {
       cyls.push({ name: `${ins.id}/${c.name}`, inst: ins.id, d: c.d, h: c.h, tol: c.tol, finish: c.finish, ct: c.ct, cb: c.cb, ft: c.ft, fb: c.fb, at: [p[0] + ins.at[0], p[1] + ins.at[1], c.at[2] + ins.at[2]] });
     });
   });
+  return { boxes, cyls };
+}
+/* 部品定義(components)と配置(assembly)を、ワールド座標の形状に展開する */
+function parseAssembly(spec) {
+  const comps = spec.components;
+  if (!isObj(comps) || !Object.keys(comps).length) fail('components: は「部品キー: {title, material, parts}」の形式で書いてください');
+  const defs = new Map();
+  Object.keys(comps).forEach((key, i) => {
+    const c = comps[key];
+    if (!isObj(c)) fail(`components の「${key}」は {title, material, parts} の形式で書いてください`);
+    if (!Array.isArray(c.parts)) fail(`components の「${key}」に parts: の一覧が必要です`);
+    defs.set(key, { key, n: i + 1, title: sstr(c.title) || key, material: sstr(c.material), drawing_no: sstr(c.drawing_no), mech: parseParts(c.parts, `components.${key}.parts`) });
+  });
+  const insts = parseInsts(spec, defs);
+  const { boxes, cyls } = placeInsts(defs, insts);
   return { boxes, cyls, assembly: { defs: [...defs.values()], insts } };
 }
 function parseMech(spec) {

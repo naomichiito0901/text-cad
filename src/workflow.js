@@ -192,7 +192,8 @@ function buildDrawing(S, proj, revRows, opts = {}) {
   const zmin = Math.min(...S.map((s) => s.z0)), zmax = Math.max(...S.map((s) => s.z1));
   const W = xmax - xmin, D = ymax - ymin, H = zmax - zmin;
   const boxes = S.filter((s) => s.kind === 'box'), cyls = S.filter((s) => s.kind === 'cyl');
-  const auto = proj.dimensions === 'auto' && !opts.noAutoDims; // features の部品は、寸法の自動記入をまだしない (次の段階で対応)
+  const auto = proj.dimensions === 'auto';
+  const feats = S.filter((s) => s.kind === 'feat'); // features の部品で、箱・円柱に直せなかったもの: 全体の寸法だけ自動で記入する
 
   /* 寸法計画 (モデル単位, bbox 原点基準) */
   const uniq = (arr) => {
@@ -225,8 +226,14 @@ function buildDrawing(S, proj, revRows, opts = {}) {
     yr = uniq(boxes.map((b) => ({ a: b.y0 - ymin, b: b.y1 - ymin, text: withTol(b.y1 - b.y0, b.tol), keys: [`${b.name}:y`] })));
     zr = uniq(boxes.map((b) => ({ a: b.z0 - zmin, b: b.z1 - zmin, text: withTol(b.z1 - b.z0, b.tol), keys: [`${b.name}:z`] })));
     cr = uniq(cyls.map((c) => ({ a: c.z0 - zmin, b: c.z1 - zmin, text: withTol(c.h, c.tol), keys: [`${c.name}:h`] })));
-    if (boxes.length && !hasRange(xr, 0, W)) xr.push({ a: 0, b: W, text: nf(W), keys: [] });
-    if (boxes.length && !hasRange(yr, 0, D)) yr.push({ a: 0, b: D, text: nf(D), keys: [] });
+    if ((boxes.length || feats.length) && !hasRange(xr, 0, W)) xr.push({ a: 0, b: W, text: nf(W), keys: [] });
+    if ((boxes.length || feats.length) && !hasRange(yr, 0, D)) yr.push({ a: 0, b: D, text: nf(D), keys: [] });
+    // 追加の寸法 (features の dim:): 面と面の距離
+    (opts.extraDims || []).forEach((d) => {
+      const o = { x: xmin, y: ymin, z: zmin }[d.axis], lo = Math.min(d.a, d.b) - o, hi = Math.max(d.a, d.b) - o, t = (d.text !== null && d.text !== undefined ? d.text : nf(hi - lo)) + (d.tol ? ' ' + d.tol : '');
+      const r = { a: lo, b: hi, text: d.ref ? `(${t})` : t, keys: [] };
+      ({ x: xr, y: yr, z: zr })[d.axis].push(r);
+    });
     if (!hasRange(zr, 0, H) && !hasRange(cr, 0, H)) zr.push({ a: 0, b: H, text: nf(H), keys: [] });
     const byLen = (arr) => arr.sort((p, q) => (p.b - p.a) - (q.b - q.a));
     byLen(xr); byLen(yr); byLen(zr);
@@ -524,8 +531,7 @@ function buildDrawing(S, proj, revRows, opts = {}) {
 
   sheetDecor(prims, { proj, revRows, scaleStr: scaleText(s), asm, labels: { material: '材質', kind: ['投影法', '第三角法'] } });
 
-  if (opts.noAutoDims) need.clear();
-  if (!auto) T(opts.noAutoDims ? '※ features の部品の寸法は、まだ自動では記入しません (次の段階で対応します)' : '※ 寸法は未記入です (dimensions: none)', fx, fy - 10, 3.6, { anchor: 'start' });
+  if (!auto) T('※ 寸法は未記入です (dimensions: none)', fx, fy - 10, 3.6, { anchor: 'start' });
   return { prims, scale: s, fits: fitsSheet, need: [...need], have: [...have], paper: proj.paper, roughness: rough_provided, bbox: { W, D, H }, title: proj.title, drawing_no: proj.drawing_no, state: vw.state };
 }
 
@@ -635,6 +641,7 @@ function runChecks(ctx) {
   add('W22', '斜め穴の角度が 45° 以下 (加工性)', 'warn', !steep.length, steep.join(' / '));
   // 1 つの部品を構成する立体は融合して出力する。 離れていて融合できない立体があるときは、別の立体のまま出力するので知らせる
   const apart = ((interference && interference.parts) || []).filter((x) => x.solids > 1);
+  if (ctx.featUnmapped) add('W24', 'features の寸法を、すべて自動で記入できている', 'warn', !ctx.featUnmapped.length, `自動で寸法を記入できないフィーチャー: ${ctx.featUnmapped.join(' / ')}。 全体の寸法だけを記入しました。 dim: で面と面の距離を追加できます`);
   add('W23', '1 つの部品に離れた立体がない', 'warn', !apart.length, apart.map((x) => `部品「${x.name}」に離れた立体があります (${x.solids} 個。別の立体のまま出力します)`).join(' / '));
   add('I01', '穴の公差・はめあいの指定', 'info', !fitMiss.length, `未指定 (普通公差になります): ${fitMiss.join('、')}`);
   add('I02', '注記の記入', 'info', P.notes.length > 0, 'project の notes に加工指示を書けます');
