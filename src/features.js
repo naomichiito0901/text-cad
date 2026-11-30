@@ -14,8 +14,7 @@
 const FACE_NAMES = { top: [0, 0, 1], bottom: [0, 0, -1], front: [0, -1, 0], back: [0, 1, 0], left: [-1, 0, 0], right: [1, 0, 0] };
 const FACE_ALIAS_JA = { 上: 'top', 下: 'bottom', 手前: 'front', 奥: 'back', 左: 'left', 右: 'right' };
 const FACE_HELP = 'top / bottom / front / back / left / right (日本語の別名: 上 / 下 / 手前 / 奥 / 左 / 右)';
-const FEATURE_KINDS = ['sketch', 'extrude', 'cut', 'hole', 'fillet', 'chamfer'];
-const FEATURE_LATER = ['revolve', 'pattern'];
+const FEATURE_KINDS = ['sketch', 'extrude', 'revolve', 'cut', 'hole', 'fillet', 'chamfer'];
 const AXES = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 
 function faceName(nm, ww) {
@@ -112,6 +111,30 @@ function parseSketchBody(p, ww, ids) {
   return { plane, at, origin, shape };
 }
 
+/* 並べ方 (pattern): linear {count, pitch: [a, b]} / circular {count, center: [a, b], angle}。 戻り値: 最初の位置 p0 を、並べた位置 [[a, b], ...] にする関数の結果
+   circular の angle は、全体で回す角度 (既定 360 = 1 周を count 等分。 360 未満は両端を含めて count 等分)。 向きは、a 軸 → b 軸の向きを正 (反時計回り) とする */
+function parsePattern(v, ww, p0, allowCircular) {
+  if (!isObj(v) || Object.keys(v).length !== 1 || !['linear', 'circular'].includes(Object.keys(v)[0])) fail(`${ww}: pattern は {linear: {count: 3, pitch: [20, 0]}} か {circular: {count: 6, center: [40, 25]}} の形式で書いてください`);
+  const kind = Object.keys(v)[0], q = v[kind];
+  if (!isObj(q)) fail(`${ww}: pattern.${kind} は {count: ..., ...} の形式で書いてください`);
+  const ok = kind === 'linear' ? ['count', 'pitch'] : ['count', 'center', 'angle'];
+  Object.keys(q).forEach((k) => { if (!ok.includes(k)) fail(`${ww}: pattern.${kind} の「${k}」は使えません (${ok.join(' / ')})`); });
+  if (!Number.isInteger(q.count) || q.count < 2 || q.count > 200) fail(`${ww}: pattern.${kind} の count は 2 以上 200 以下の整数です (最初の 1 つを含めた個数)`);
+  if (kind === 'linear') {
+    const pitch = vec(q.pitch, 2, `${ww} の pattern.linear.pitch`);
+    if (Math.hypot(pitch[0], pitch[1]) < 1e-9) fail(`${ww}: pattern.linear の pitch が 0 です`);
+    return Array.from({ length: q.count }, (_, i) => [p0[0] + pitch[0] * i, p0[1] + pitch[1] * i]);
+  }
+  if (!allowCircular) fail(`${ww}: この形には circular は使えません (circle のスケッチの cut か、斜めでない穴なら使えます。 そのほかは linear を使ってください)`);
+  const c = vec(q.center, 2, `${ww} の pattern.circular.center`);
+  const ang = q.angle === undefined ? 360 : num(q.angle, `${ww} の pattern.circular.angle`);
+  if (!(ang > 0 && ang <= 360)) fail(`${ww}: pattern.circular の angle は 0 より大きく 360 以下です`);
+  const step = ang === 360 ? 360 / q.count : ang / (q.count - 1), r = Math.hypot(p0[0] - c[0], p0[1] - c[1]);
+  if (r < 1e-9) fail(`${ww}: pattern.circular の center が、最初の位置と同じです (円の中心から離れた位置に置いてください)`);
+  const a0 = Math.atan2(p0[1] - c[1], p0[0] - c[0]);
+  return Array.from({ length: q.count }, (_, i) => { const t = a0 + (step * i * Math.PI) / 180; return [c[0] + r * Math.cos(t), c[1] + r * Math.sin(t)].map((x) => Math.round(x * 1e9) / 1e9); });
+}
+
 /* features の一覧を読んで確かめる。 戻り値: 正規化した一覧 (計算エンジンへ渡す。 JSON にできる形) */
 function parseFeatures(items, label, dimItems) {
   if (!Array.isArray(items) || !items.length) fail(`${label} は「- sketch: {...}」の形式の一覧で書いてください`);
@@ -122,7 +145,7 @@ function parseFeatures(items, label, dimItems) {
     const w = `${label} の ${i + 1} 番目`;
     if (!isObj(it) || Object.keys(it).length !== 1) fail(`${w}: 「- sketch: {...}」の形式で書いてください (1 項目に 1 種類)`);
     const type = Object.keys(it)[0], p = it[type], ww = `${w} (${type})`;
-    if (FEATURE_LATER.includes(type)) fail(`${ww}: ${type} は、まだ使えません (今後の段階で対応します)`);
+    if (type === 'pattern') fail(`${ww}: pattern は単独の項目ではありません。 hole か cut の中に書きます (例: - hole: {on: top, at: [10, 10], diameter: 5, pattern: {linear: {count: 3, pitch: [20, 0]}}})`);
     if (!FEATURE_KINDS.includes(type)) fail(`${ww}: 未対応の種類です (使えるのは ${FEATURE_KINDS.join(' / ')})`);
     if (!isObj(p)) fail(`${ww}: 値は {キー: 値, ...} の形式にしてください`);
     const getSketch = () => {
@@ -166,7 +189,41 @@ function parseFeatures(items, label, dimItems) {
         ids.sides = ids.sides || new Map();
         ids.sides.set(id, new Set(sk.shape.k === 'poly' ? sk.shape.names.filter(Boolean) : []));
       }
-      out.push({ t: 'extrude', id, mode, sk, depth: through ? null : pos(p.depth, `${ww} の depth`), through, dir, body, target, tol: p.tol === undefined ? '' : String(p.tol), finish: p.finish === undefined ? '' : String(p.finish) });
+      if (p.pattern !== undefined && mode !== 'cut') fail(`${ww}: pattern は、切り取り (cut) と hole にだけ付けられます`);
+      const origins = p.pattern === undefined ? null : parsePattern(p.pattern, ww, sk.origin, sk.shape.k === 'circle');
+      out.push({ t: 'extrude', id, mode, sk, depth: through ? null : pos(p.depth, `${ww} の depth`), through, dir, body, target, origins, tol: p.tol === undefined ? '' : String(p.tol), finish: p.finish === undefined ? '' : String(p.finish) });
+    } else if (type === 'revolve') {
+      Object.keys(p).forEach((k) => { if (!['id', 'sketch', 'axis', 'angle', 'center', 'mode', 'body', 'target', 'tol', 'finish'].includes(k)) fail(`${ww}: 「${k}」は使えません (id / sketch / axis / angle / center / mode / body / target / tol / finish)`); });
+      const mode = String(p.mode ?? 'add');
+      if (mode !== 'add' && mode !== 'cut') fail(`${ww}: mode は add か cut です`);
+      const axis = String(p.axis ?? 'z');
+      if (axis !== 'z') fail(`${ww}: axis は z だけです (z 軸のまわりに回します。 部品の中心を変えるときは center: [x, y])`);
+      const sk = getSketch();
+      if (sk.plane !== 'XZ') fail(`${ww}: revolve のスケッチは plane: XZ で書きます (x が回転軸 z からの半径、y 方向の値が高さ z になります)`);
+      if (sk.shape.k !== 'rect' && sk.shape.k !== 'poly') fail(`${ww}: revolve のスケッチは rect か polyline で書きます (断面の形)`);
+      if (sk.shape.k === 'rect' && sk.shape.r) fail(`${ww}: revolve のスケッチの rect には corner_radius を付けられません (polyline で書くか、回したあとに fillet を使ってください)`);
+      const xs = (sk.shape.k === 'rect' ? [0, sk.shape.w] : sk.shape.pts.map((q) => q[0])).map((x) => x + sk.origin[0]);
+      if (Math.min(...xs) < -1e-9) fail(`${ww}: スケッチの x (回転軸 z からの半径) が負になっています (最小 ${+Math.min(...xs).toFixed(6)})。 x が 0 以上になるように、origin や点を直してください`);
+      if (Math.max(...xs) < 1e-9) fail(`${ww}: スケッチが回転軸の上にあり、体積ができません`);
+      const angle = p.angle === undefined ? 360 : num(p.angle, `${ww} の angle`);
+      if (!(angle > 0 && angle <= 360)) fail(`${ww}: angle は 0 より大きく 360 以下です (度)`);
+      const center = vec(p.center, 2, `${ww} の center`, [0, 0]);
+      let body = String(p.body ?? 'merge'), target = null;
+      if (mode === 'add') {
+        if (body !== 'merge' && body !== 'new') fail(`${ww}: body は merge (今の形につなげる) か new (別の立体として作り、部品の最後に融合する) です`);
+      } else if (p.target !== undefined) {
+        target = String(p.target);
+        if (target !== 'all' && !ids.has(target)) fail(`${ww}: target「${target}」の押し出しがありません (これまでの id: ${[...ids].join(' / ') || 'なし'} / all)`);
+      }
+      let id = p.id === undefined ? null : String(p.id);
+      if (id !== null) claim(id, ww);
+      if (mode === 'add') {
+        if (id === null) id = `body${++bodies}`, claim(id, ww);
+        ids.add(id);
+        ids.sides = ids.sides || new Map();
+        ids.sides.set(id, new Set());
+      }
+      out.push({ t: 'revolve', id, mode, sk, angle, center, body, target, tol: p.tol === undefined ? '' : String(p.tol), finish: p.finish === undefined ? '' : String(p.finish) });
     } else if (type === 'hole') {
       if (p.on === undefined) fail(`${ww}: on (穴をあける面) が必要です。 例: on: top`);
       const on = parseFaceRef(p.on, `${ww} の on`, ids);
@@ -174,8 +231,9 @@ function parseFeatures(items, label, dimItems) {
       if (p.through === true && p.depth !== undefined) fail(`${ww}: through と depth は同時に指定できません`);
       const h = parseHoleBase(p, ww, Infinity);
       const { pts, through } = holeSteps(h, 0, -1);
+      const ats = p.pattern === undefined ? null : parsePattern(p.pattern, ww, h.at, !h.tilt);
       out.push({
-        t: 'hole', on, at: h.at, d: h.d, fit: h.fit, tol: h.tol, kind: h.kind, depth: h.depth, thread: h.thread, tilt: h.tilt, tdir: h.tdir || null,
+        t: 'hole', on, at: h.at, ats, d: h.d, fit: h.fit, tol: h.tol, kind: h.kind, depth: h.depth, thread: h.thread, tilt: h.tilt, tdir: h.tdir || null,
         cbD: h.cbD || 0, cbDepth: h.cbDepth || 0, cskD: h.cskD || 0, cskAngle: h.cskAngle || 0,
         steps: pts.map((q) => ({ r: q.r, dz: -q.z })), through,
       });
@@ -189,7 +247,7 @@ function parseFeatures(items, label, dimItems) {
       out.push({ t: type, edges, value: val, body });
     }
   });
-  if (!out.some((f) => f.t === 'extrude' && f.mode === 'add')) fail(`${label} には、押し出し (extrude) が 1 つ以上必要です`);
+  if (!out.some((f) => (f.t === 'extrude' || f.t === 'revolve') && f.mode === 'add')) fail(`${label} には、押し出し (extrude) か回転 (revolve) が 1 つ以上必要です`);
   // 追加の寸法 (dim:): 2 つの面の間の距離。 features の最後に並べる (形は変えない)
   if (dimItems !== undefined) {
     if (!Array.isArray(dimItems)) fail(`${label} の dim: は「- {from: ..., to: ...}」の形式の一覧で書いてください`);
@@ -339,6 +397,7 @@ function annotate(part, loc) {
   fs.forEach((f, i) => {
     if (f.t === 'sketch') return;
     if (f.t === 'dim') return;
+    if (f.t === 'revolve') { unmapped.push(nm(i, f)); return; }
     if (f.t === 'extrude' && f.mode === 'add') {
       const sk = f.sk, bb = rep.ext[f.id], sh = sk.shape;
       if (sk.plane === 'XY' && bb && sh.k === 'rect') {
@@ -350,17 +409,20 @@ function annotate(part, loc) {
       const sk = f.sk, box = boxes.get(f.target);
       if (f.through && sk.plane === 'XY' && sk.shape.k === 'slot' && box) {
         const sh = sk.shape;
-        box.slots.push({ w: sh.w, len: sh.len, dir: sh.dir, at: [sk.origin[0] - box.at[0], sk.origin[1] - box.at[1]], cx: sk.origin[0] - box.at[0], cy: sk.origin[1] - box.at[1], fit: '', tol: '' });
+        (f.origins || [sk.origin]).forEach((og) => box.slots.push({ w: sh.w, len: sh.len, dir: sh.dir, at: [og[0] - box.at[0], og[1] - box.at[1]], cx: og[0] - box.at[0], cy: og[1] - box.at[1], fit: '', tol: '' }));
       } else unmapped.push(nm(i, f));
     } else if (f.t === 'hole') {
       const info = rep.holes[i];
-      const box = info && info.zTop !== null ? info.ids.map((id) => boxes.get(id)).find((b) => b && eq(b.at[2] + b.size[2], info.zTop) && f.at[0] >= b.at[0] - 1e-9 && f.at[0] <= b.at[0] + b.size[0] + 1e-9 && f.at[1] >= b.at[1] - 1e-9 && f.at[1] <= b.at[1] + b.size[1] + 1e-9) : null;
-      if (box) {
-        const h = { d: f.d, at: [f.at[0] - box.at[0], f.at[1] - box.at[1]], fit: f.fit, tol: f.tol, kind: f.kind, depth: f.depth, thread: f.thread, tilt: f.tilt };
-        if (f.tdir) h.tdir = f.tdir;
-        if (f.kind === 'counterbore') { h.cbD = f.cbD; h.cbDepth = f.cbDepth; }
-        if (f.kind === 'countersink') { h.cskD = f.cskD; h.cskAngle = f.cskAngle; }
-        box.holes.push(h);
+      const inBox = (b, q) => eq(b.at[2] + b.size[2], info.zTop) && q[0] >= b.at[0] - 1e-9 && q[0] <= b.at[0] + b.size[0] + 1e-9 && q[1] >= b.at[1] - 1e-9 && q[1] <= b.at[1] + b.size[1] + 1e-9;
+      const list = (f.ats || [f.at]).map((q) => ({ q, box: info && info.zTop !== null ? info.ids.map((id) => boxes.get(id)).find((b) => b && inBox(b, q)) : null }));
+      if (list.every((x) => x.box)) {
+        list.forEach(({ q, box }) => {
+          const h = { d: f.d, at: [q[0] - box.at[0], q[1] - box.at[1]], fit: f.fit, tol: f.tol, kind: f.kind, depth: f.depth, thread: f.thread, tilt: f.tilt };
+          if (f.tdir) h.tdir = f.tdir;
+          if (f.kind === 'counterbore') { h.cbD = f.cbD; h.cbDepth = f.cbDepth; }
+          if (f.kind === 'countersink') { h.cskD = f.cskD; h.cskAngle = f.cskAngle; }
+          box.holes.push(h);
+        });
       } else unmapped.push(nm(i, f));
     } else { // fillet / chamfer: 1 つの押し出しの、上または下の面の外周だけ
       const ed = f.edges, of = ed.of && ed.of.length === 1 ? ed.of[0] : null;
