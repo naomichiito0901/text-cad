@@ -113,7 +113,7 @@ function parseSketchBody(p, ww, ids) {
 }
 
 /* features の一覧を読んで確かめる。 戻り値: 正規化した一覧 (計算エンジンへ渡す。 JSON にできる形) */
-function parseFeatures(items, label) {
+function parseFeatures(items, label, dimItems) {
   if (!Array.isArray(items) || !items.length) fail(`${label} は「- sketch: {...}」の形式の一覧で書いてください`);
   const out = [], ids = new Set(), sketches = new Map(), used = new Set();
   const claim = (id, ww) => { if (used.has(id)) fail(`${ww}: id「${id}」が重複しています`); used.add(id); };
@@ -190,6 +190,17 @@ function parseFeatures(items, label) {
     }
   });
   if (!out.some((f) => f.t === 'extrude' && f.mode === 'add')) fail(`${label} には、押し出し (extrude) が 1 つ以上必要です`);
+  // 追加の寸法 (dim:): 2 つの面の間の距離。 features の最後に並べる (形は変えない)
+  if (dimItems !== undefined) {
+    if (!Array.isArray(dimItems)) fail(`${label} の dim: は「- {from: ..., to: ...}」の形式の一覧で書いてください`);
+    dimItems.forEach((d, i) => {
+      const w = `dim の ${i + 1} 番目`;
+      if (!isObj(d)) fail(`${w}: {from: body.left, to: body.right} の形式で書いてください`);
+      Object.keys(d).forEach((k) => { if (!['from', 'to', 'text', 'tol', 'ref'].includes(k)) fail(`${w}: 「${k}」は使えません (from / to / text / tol / ref)`); });
+      if (d.from === undefined || d.to === undefined) fail(`${w}: from と to (面の指定) が必要です`);
+      out.push({ t: 'dim', from: parseFaceRef(d.from, `${w} の from`, ids), to: parseFaceRef(d.to, `${w} の to`, ids), text: d.text === undefined ? null : String(d.text), tol: sstr(d.tol), ref: d.ref === true });
+    });
+  }
   return out;
 }
 
@@ -282,27 +293,95 @@ function parseFeatureMech(spec) {
     Object.keys(comps).forEach((key, i) => {
       const c = comps[key];
       if (!isObj(c) || !Array.isArray(c.features)) fail(`components の「${key}」に features: の一覧が必要です`);
-      defs.set(key, { key, n: i + 1, title: sstr(c.title) || key, material: sstr(c.material), drawing_no: sstr(c.drawing_no), features: parseFeatures(c.features, `components.${key}.features`) });
+      defs.set(key, { key, n: i + 1, title: sstr(c.title) || key, material: sstr(c.material), drawing_no: sstr(c.drawing_no), features: parseFeatures(c.features, `components.${key}.features`, c.dim) });
     });
     insts = parseInsts(spec, defs);
     featParts = [...defs.values()].map((d) => ({ key: d.key, features: d.features, placements: insts.filter((i) => i.part === d.key).map((i) => ({ id: i.id, rotate: i.rotate, at: i.at })) }));
   } else {
     if (spec.parts !== undefined) fail('parts: と features: は同時に書けません');
-    featParts = [{ key: null, features: parseFeatures(spec.features, 'features'), placements: null }];
+    featParts = [{ key: null, features: parseFeatures(spec.features, 'features', spec.dim), placements: null }];
   }
   const entry = featureInfoFor(featParts); // 計算エンジンで形を求める (非同期)。 求まるまでは featState: 'pending'
   if (entry.state === 'error') fail(entry.error);
   if (entry.state === 'unavailable') fail('features の形は、計算エンジンで作ります。 計算エンジンを読み込めなかったため、使えません (ページを読み込み直してください。 Web 版を file:// で開いている場合は、オフライン版を使ってください)');
   const info = entry.state === 'done' ? entry.info : null;
-  const mech = { features: true, boxes: [], cyls: [], featParts, featInfo: info, featState: entry.state };
+  const mech = { features: true, boxes: [], cyls: [], featParts, featInfo: info, featState: entry.state, ann: null };
+  if (info) { // 寸法の自動記入のための、形の記述 (box / cylinder / 穴 / 長穴) に直す
+    const anns = featParts.map((fp) => annotate(fp, info.locals.find((q) => q.key === fp.key)));
+    const complete = anns.every((a) => a.complete);
+    mech.ann = { complete, unmapped: anns.flatMap((a, i) => a.unmapped.map((u) => (defs ? `${featParts[i].key}: ${u}` : u))), extraDims: anns.map((a) => a.dims) };
+    if (complete) {
+      if (defs) { const dm = new Map([...defs.values()].map((d, i) => [d.key, { ...d, mech: anns[i].mech }])); mech.ann.mech = placeInsts(dm, insts); mech.ann.defMechs = anns.map((a) => a.mech); }
+      else { mech.ann.mech = anns[0].mech; mech.ann.defMechs = [anns[0].mech]; }
+    }
+  }
   if (defs) {
     mech.assembly = {
       defs: [...defs.values()].map((d) => ({
         key: d.key, n: d.n, title: d.title, material: d.material, drawing_no: d.drawing_no,
-        mech: { features: true, boxes: [], cyls: [], featParts: [{ key: d.key, features: d.features, placements: null }], featInfo: info, featState: entry.state, single: true },
+        mech: { features: true, boxes: [], cyls: [], featParts: [{ key: d.key, features: d.features, placements: null }], featInfo: info, featState: entry.state, single: true, ann: mech.ann, annIndex: [...defs.keys()].indexOf(d.key) },
       })),
       insts,
     };
   }
   return mech;
+}
+
+/* ---- features を、寸法の自動記入に使う「箱・円柱・穴・長穴」の記述に直す ----
+   今の parts: と同じ形の記述に直せるフィーチャー (XY 平面の rect / circle の押し出し、上の面の穴、貫通の長穴の切り取り、上下の面取り・フィレット) は、
+   今の寸法・中心線・引出し線の処理にそのまま渡す。 直せないものが 1 つでもあれば complete: false (全体の寸法だけを自動で記入し、警告を出す)。
+   part: { key, features }  loc: 計算エンジンが求めた { bbox, report } */
+function annotate(part, loc) {
+  const fs = part.features, rep = (loc && loc.report) || { ext: {}, holes: {}, dims: [] };
+  const boxes = new Map(), cyls = new Map(), unmapped = [], dims = [];
+  const nm = (i, f) => `${i + 1} 番目 (${f.t === 'extrude' ? (f.mode === 'cut' ? 'cut' : 'extrude') : f.t}${f.id ? ' ' + f.id : ''})`;
+  const eq = (a, b) => Math.abs(a - b) < 1e-6;
+  fs.forEach((f, i) => {
+    if (f.t === 'sketch') return;
+    if (f.t === 'dim') return;
+    if (f.t === 'extrude' && f.mode === 'add') {
+      const sk = f.sk, bb = rep.ext[f.id], sh = sk.shape;
+      if (sk.plane === 'XY' && bb && sh.k === 'rect') {
+        boxes.set(f.id, { name: f.id, size: [bb[1][0] - bb[0][0], bb[1][1] - bb[0][1], bb[1][2] - bb[0][2]], at: bb[0].slice(), holes: [], slots: [], tol: '', finish: '', cr: sh.r || 0, ct: 0, cb: 0 });
+      } else if (sk.plane === 'XY' && bb && sh.k === 'circle') {
+        cyls.set(f.id, { name: f.id, d: sh.d, h: bb[1][2] - bb[0][2], at: [(bb[0][0] + bb[1][0]) / 2, (bb[0][1] + bb[1][1]) / 2, bb[0][2]], tol: '', finish: '', ct: 0, cb: 0, ft: 0, fb: 0 });
+      } else unmapped.push(nm(i, f));
+    } else if (f.t === 'extrude') { // cut: 貫通の長穴 (XY 平面) だけ
+      const sk = f.sk, box = boxes.get(f.target);
+      if (f.through && sk.plane === 'XY' && sk.shape.k === 'slot' && box) {
+        const sh = sk.shape;
+        box.slots.push({ w: sh.w, len: sh.len, dir: sh.dir, at: [sk.origin[0] - box.at[0], sk.origin[1] - box.at[1]], cx: sk.origin[0] - box.at[0], cy: sk.origin[1] - box.at[1], fit: '', tol: '' });
+      } else unmapped.push(nm(i, f));
+    } else if (f.t === 'hole') {
+      const info = rep.holes[i];
+      const box = info && info.zTop !== null ? info.ids.map((id) => boxes.get(id)).find((b) => b && eq(b.at[2] + b.size[2], info.zTop) && f.at[0] >= b.at[0] - 1e-9 && f.at[0] <= b.at[0] + b.size[0] + 1e-9 && f.at[1] >= b.at[1] - 1e-9 && f.at[1] <= b.at[1] + b.size[1] + 1e-9) : null;
+      if (box) {
+        const h = { d: f.d, at: [f.at[0] - box.at[0], f.at[1] - box.at[1]], fit: f.fit, tol: f.tol, kind: f.kind, depth: f.depth, thread: f.thread, tilt: f.tilt };
+        if (f.tdir) h.tdir = f.tdir;
+        if (f.kind === 'counterbore') { h.cbD = f.cbD; h.cbDepth = f.cbDepth; }
+        if (f.kind === 'countersink') { h.cskD = f.cskD; h.cskAngle = f.cskAngle; }
+        box.holes.push(h);
+      } else unmapped.push(nm(i, f));
+    } else { // fillet / chamfer: 1 つの押し出しの、上または下の面の外周だけ
+      const ed = f.edges, of = ed.of && ed.of.length === 1 ? ed.of[0] : null;
+      const id = f.body || (of && of.id), tgt = boxes.get(id) || cyls.get(id);
+      if (of && of.id === id && (of.name === 'top' || of.name === 'bottom') && ed.parallel === null && ed.type === null && ed.radius === null && ed.except === null && tgt) {
+        const top = of.name === 'top';
+        if (f.t === 'chamfer') tgt[top ? 'ct' : 'cb'] = f.value;
+        else if (cyls.has(id)) tgt[top ? 'ft' : 'fb'] = f.value;
+        else unmapped.push(nm(i, f));
+      } else unmapped.push(nm(i, f));
+    }
+  });
+  // 追加の寸法 (dim:)
+  (rep.dims || []).forEach((d) => dims.push(d));
+  const mech = { boxes: [...boxes.values()], cyls: [...cyls.values()] };
+  // 直した記述の外形が、実際の形の外形と同じこと (切り取りなどで外形が変わっていれば、直せていない)
+  let complete = unmapped.length === 0 && (mech.boxes.length + mech.cyls.length) > 0;
+  if (complete && loc) {
+    const all = [...mech.boxes.map((b) => [b.at, b.at.map((v, k) => v + b.size[k])]), ...mech.cyls.map((c) => [[c.at[0] - c.d / 2, c.at[1] - c.d / 2, c.at[2]], [c.at[0] + c.d / 2, c.at[1] + c.d / 2, c.at[2] + c.h]])];
+    const mn = [0, 1, 2].map((k) => Math.min(...all.map((q) => q[0][k]))), mx = [0, 1, 2].map((k) => Math.max(...all.map((q) => q[1][k])));
+    if ([0, 1, 2].some((k) => !eq(mn[k], loc.bbox[0][k]) || !eq(mx[k], loc.bbox[1][k]))) { complete = false; unmapped.push('外形が、押し出しの合計と違います (切り取りなどで外形が変わっています)'); }
+  }
+  return { complete, unmapped, mech, dims };
 }

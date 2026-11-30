@@ -414,12 +414,19 @@ function pointOnFace(ax, coord, at) { const p = [0, 0, 0]; p[ax] = coord; const 
 const TOOL_ROT = { '0,0,1': null, '0,0,-1': [180, [1, 0, 0]], '1,0,0': [90, [0, 1, 0]], '-1,0,0': [-90, [0, 1, 0]], '0,1,0': [-90, [1, 0, 0]], '0,-1,0': [90, [1, 0, 0]] };
 
 // 部品 1 つ分の features から形を作る (部品の座標)
-function evalFeatures(features) {
+function evalFeatures(features, report) {
   const ctx = new FeatureCtx();
+  if (report) { report.ext = {}; report.holes = {}; report.dims = []; }
   features.forEach((f, i) => {
     const what = `features の ${i + 1} 番目 (${f.t === 'extrude' ? (f.mode === 'cut' ? 'cut' : 'extrude') : f.t}${f.id ? ' ' + f.id : ''})`;
     try {
       if (f.t === 'sketch') return;
+      if (f.t === 'dim') { // 追加の寸法: 2 つの面 (軸に垂直な平面) の間の距離
+        const A = selectOneLevel(ctx, f.from), B = selectOneLevel(ctx, f.to);
+        if (A.ax !== B.ax) throw new Error(`面「${describeRef(f.from)}」と「${describeRef(f.to)}」は、向きが違います (距離の寸法は、平行な面の間だけです)`);
+        if (report) report.dims.push({ axis: 'xyz'[A.ax], a: A.coord, b: B.coord, text: f.text, tol: f.tol, ref: f.ref });
+        return;
+      }
       if (f.t === 'extrude') {
         const sk = f.sk, ax = sketchAxis(sk), M = 1;
         let at = sk.at;
@@ -433,8 +440,9 @@ function evalFeatures(features) {
           const solid = sketchSolid(sk, lo, lo + L);
           const bb = boundsOf(solid);
           ctx.ext.set(f.id, [bb[0].slice(), bb[1].slice()]);
+          if (report) report.ext[f.id] = [bb[0].slice(), bb[1].slice()];
           ctx.feat.set(f.id, { sk, lo, hi: lo + L, dir: AXES_UNIT[ax] });
-          if (f.body === 'new' || !ctx.current) { const body = { shape: solid }; ctx.bodies.push(body); ctx.byId.set(f.id, body); } else { const cur = ctx.current; cur.shape = cur.shape.fuse(solid); ctx.byId.set(f.id, cur); }
+          if (f.body === 'new' || !ctx.current) { const body = { shape: solid, ids: [f.id] }; ctx.bodies.push(body); ctx.byId.set(f.id, body); } else { const cur = ctx.current; cur.shape = cur.shape.fuse(solid); cur.ids.push(f.id); ctx.byId.set(f.id, cur); }
         } else {
           const targets = f.target === 'all' ? ctx.bodies : [ctx.bodyOf(f.target)];
           targets.forEach((body) => {
@@ -448,6 +456,7 @@ function evalFeatures(features) {
       } else if (f.t === 'hole') {
         const sel = selectOneLevel(ctx, f.on), body = sel.body, n = sel.n, ax = sel.ax, zc = sel.coord;
         if (f.tilt && !(n[2] === 1)) throw new Error('斜め穴 (tilt) は、上向き (top など、法線が +z) の面にだけあけられます');
+        if (report) report.holes[i] = { zTop: n[2] === 1 ? zc : null, ids: body.ids.slice() };
         const bb = boundsOf(body.shape), T = n[ax] > 0 ? zc - bb[0][ax] : bb[1][ax] - zc;
         if ((f.depth != null && f.depth >= T - 1e-9) || (f.kind === 'counterbore' && f.cbDepth >= T - 1e-9)) throw new Error(`穴の深さが、面から先のボディの厚さ (${+T.toFixed(6)}) 以上です`);
         if (n[2] === 1) {
@@ -610,7 +619,7 @@ const ops = {
   async buildFeatures({ parts, withStep, format = 'AP242', local, mesh }) {
     const out = {};
     if (local || mesh) { // 部品の座標での形 (外形) と、メッシュ
-      out.locals = parts.map((p) => { const sh = evalFeatures(p.features); const b = boundsOf(sh); return { key: p.key, bbox: [b[0].slice(), b[1].slice()] }; });
+      out.locals = parts.map((p) => { const report = {}; const sh = evalFeatures(p.features, report); const b = boundsOf(sh); return { key: p.key, bbox: [b[0].slice(), b[1].slice()], report }; });
     }
     const shapes = featureShapes(parts);
     out.parts = shapes.map((x) => ({ key: x.key, inst: x.inst, ...measureShape(x.shape) }));

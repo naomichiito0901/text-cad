@@ -257,6 +257,10 @@ const mkExports = (base, project, rules, drawing, extra, bom, scale3d) => [
 function buildMechWF(spec, scene) {
   const mech = parseMech(spec), project = parseProject(spec), solids = solidsOf(mech);
   const feat = !!mech.features, featWait = feat && mech.featState !== 'done'; // features の部品は、計算エンジンが形を求めるまで、図面・干渉を「計算中」にする
+  // features の寸法の自動記入: 今の parts: と同じ形の記述に直せるときは、その記述 (箱・円柱・穴・長穴) を図面に使う。 直せないときは、全体の寸法だけ
+  const ann = feat && mech.ann && mech.ann.complete ? mech.ann : null;
+  const drawS = ann ? solidsOf(ann.mech) : solids;
+  const extraOf = (i) => (feat && mech.ann ? mech.ann.extraDims[i] || [] : []);
   const asm = mech.assembly || null;
   // 部品の表示名 (検図の警告や STEP の部品名に使う): 組立は部品の title と配置の id、単品は案件の title
   solids.forEach((o) => {
@@ -267,25 +271,25 @@ function buildMechWF(spec, scene) {
   const ikey = interferenceKey(solids);
   const interference = featWait ? { state: 'pending', hits: [], parts: null, floating: [] } : interferenceFor(solids, () => { if (wf && wf.ikey === ikey) run(); });
   const revRows = revRowsOf(project);
-  const secs = parseSections(spec, solids);
+  const secs = parseSections(spec, drawS);
   const onViews = () => { if (wf && wf.ikey === ikey) run(); };
   const onSection = () => { if (wf && wf.ikey === ikey) run(); };
   let drawings, bom = null, mechs;
   if (asm) {
     bom = buildBOM(asm);
-    const balloons = asm.defs.map((d) => ({ n: d.n, names: solids.filter((o) => asm.insts.some((i) => i.part === d.key && i.id === o.inst)).map((o) => o.name) }));
-    drawings = [{ key: 'asm', label: '組立図', suffix: '_asm', d: buildDrawing(solids, project, revRows, { bom, balloons, cuts: secs, views: featWait ? { state: 'pending' } : viewsFor(solids, onViews), noAutoDims: feat }) }];
+    const balloons = asm.defs.map((d) => ({ n: d.n, names: drawS.filter((o) => asm.insts.some((i) => i.part === d.key && i.id === o.inst)).map((o) => o.name) }));
+    drawings = [{ key: 'asm', label: '組立図', suffix: '_asm', d: buildDrawing(drawS, project, revRows, { bom, balloons, cuts: secs, views: featWait ? { state: 'pending' } : viewsFor(solids, onViews) }) }];
     asm.defs.forEach((def) => {
       const pj = { ...project, title: def.title, material: def.material, drawing_no: def.drawing_no || `${project.drawing_no}-${def.n}` };
-      drawings.push({ key: def.key, label: `部品図 ${def.n}: ${def.title}`, suffix: `_part${def.n}-${def.key}`, d: buildDrawing(solidsOf(def.mech), pj, revRows, { views: featWait ? { state: 'pending' } : viewsFor(solidsOf(def.mech), onViews), noAutoDims: feat }) });
+      drawings.push({ key: def.key, label: `部品図 ${def.n}: ${def.title}`, suffix: `_part${def.n}-${def.key}`, d: buildDrawing(ann ? solidsOf(ann.defMechs[def.mech.annIndex]) : solidsOf(def.mech), pj, revRows, { views: featWait ? { state: 'pending' } : viewsFor(solidsOf(def.mech), onViews), extraDims: extraOf(def.mech.annIndex) }) });
     });
     mechs = asm.defs.map((d) => d.mech);
   } else {
-    drawings = [{ key: 'main', label: '図面', suffix: '', d: buildDrawing(solids, project, revRows, { cuts: secs, views: featWait ? { state: 'pending' } : viewsFor(solids, onViews), noAutoDims: feat }) }];
+    drawings = [{ key: 'main', label: '図面', suffix: '', d: buildDrawing(drawS, project, revRows, { cuts: secs, views: featWait ? { state: 'pending' } : viewsFor(solids, onViews), extraDims: extraOf(0) }) }];
     mechs = [mech];
   }
-  secs.forEach((sec) => drawings.push({ key: `sec${sec.label}`, label: `断面図 ${sec.label}-${sec.label}`, suffix: `_sec${sec.label}`, d: buildSectionDrawing(solids, project, revRows, sec, !!asm, featWait ? { state: 'pending', groups: [] } : sectionFor(solids, sec, onSection)) }));
-  const rules = runChecks({ project, mechs, solids, interference, drawings, asmInfo: asm });
+  secs.forEach((sec) => drawings.push({ key: `sec${sec.label}`, label: `断面図 ${sec.label}-${sec.label}`, suffix: `_sec${sec.label}`, d: buildSectionDrawing(drawS, project, revRows, sec, !!asm, featWait ? { state: 'pending', groups: [] } : sectionFor(solids, sec, onSection)) }));
+  const rules = runChecks({ project, mechs: feat ? (ann ? (asm ? ann.defMechs : [ann.mech]) : []) : mechs, solids: drawS, interference, drawings, asmInfo: asm, featUnmapped: feat && mech.ann ? mech.ann.unmapped : null });
   const meshes = scene.kind === '3d' ? scene.meshes : build3dMech(spec).meshes;
   const hot = new Set();
   interference.hits.forEach((h) => { hot.add(h.a); hot.add(h.b); });
