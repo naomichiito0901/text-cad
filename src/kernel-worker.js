@@ -450,8 +450,26 @@ function evalFeatures(features, report) {
             let lo, hi;
             if (f.through) { lo = bb[0][ax] - M; hi = bb[1][ax] + M; }
             else if (f.dir === 'up') { lo = at - M; hi = at + f.depth; } else if (f.dir === 'down') { lo = at - f.depth; hi = at + M; } else { lo = at - f.depth / 2 - M; hi = at + f.depth / 2 + M; }
-            body.shape = body.shape.cut(sketchSolid(sk, lo, hi));
+            (f.origins || [sk.origin]).forEach((og) => { body.shape = body.shape.cut(sketchSolid({ ...sk, origin: og }, lo, hi)); });
           });
+        }
+      } else if (f.t === 'revolve') { // 断面 (XZ 平面の rect / polyline。 x が半径) を z 軸のまわりに回す
+        const sk = f.sk, sh = sk.shape, [ox, oy] = sk.origin;
+        const pts = (sh.k === 'rect' ? [[0, 0], [sh.w, 0], [sh.w, sh.d], [0, sh.d]] : sh.pts).map(([x, y]) => [x + ox, y + oy]);
+        const make = () => {
+          let pen = R.draw(pts[0]);
+          for (let k = 1; k < pts.length; k++) pen = pen.lineTo(pts[k]);
+          return pen.close().sketchOnPlane('XZ').revolve([0, 0, 1], f.angle < 360 ? { angle: f.angle } : {}).translate(f.center[0], f.center[1], 0);
+        };
+        if (f.mode === 'add') {
+          const solid = make(), bb = boundsOf(solid);
+          ctx.ext.set(f.id, [bb[0].slice(), bb[1].slice()]);
+          if (report) report.ext[f.id] = [bb[0].slice(), bb[1].slice()];
+          ctx.feat.set(f.id, { sk, lo: bb[0][2], hi: bb[1][2], dir: [0, 0, 1] });
+          if (f.body === 'new' || !ctx.current) { const body = { shape: solid, ids: [f.id] }; ctx.bodies.push(body); ctx.byId.set(f.id, body); } else { const cur = ctx.current; cur.shape = cur.shape.fuse(solid); cur.ids.push(f.id); ctx.byId.set(f.id, cur); }
+        } else {
+          const targets = f.target === 'all' ? ctx.bodies : [ctx.bodyOf(f.target)];
+          targets.forEach((body) => { body.shape = body.shape.cut(make()); });
         }
       } else if (f.t === 'hole') {
         const sel = selectOneLevel(ctx, f.on), body = sel.body, n = sel.n, ax = sel.ax, zc = sel.coord;
@@ -459,13 +477,14 @@ function evalFeatures(features, report) {
         if (report) report.holes[i] = { zTop: n[2] === 1 ? zc : null, ids: body.ids.slice() };
         const bb = boundsOf(body.shape), T = n[ax] > 0 ? zc - bb[0][ax] : bb[1][ax] - zc;
         if ((f.depth != null && f.depth >= T - 1e-9) || (f.kind === 'counterbore' && f.cbDepth >= T - 1e-9)) throw new Error(`穴の深さが、面から先のボディの厚さ (${+T.toFixed(6)}) 以上です`);
+        for (const at of (f.ats || [f.at])) {
         if (n[2] === 1) {
           const zTop = zc, zBot = bb[0][2];
           let cutter;
-          if (f.tilt) cutter = tiltCutter({ x: f.at[0], y: f.at[1], d: f.d, angle: f.tilt, dir: f.tdir }, zTop, zBot);
+          if (f.tilt) cutter = tiltCutter({ x: at[0], y: at[1], d: f.d, angle: f.tilt, dir: f.tdir }, zTop, zBot);
           else {
             const pts = f.steps.map((q, k) => ({ r: q.r, z: f.through && k === f.steps.length - 1 ? zBot : zTop - q.dz }));
-            cutter = revCutter({ x: f.at[0], y: f.at[1], pts, through: f.through }, zTop, zBot);
+            cutter = revCutter({ x: at[0], y: at[1], pts, through: f.through }, zTop, zBot);
           }
           body.shape = body.shape.cut(cutter);
         } else { // 上向きではない面: 穴の工具を、面の中心 (0, 0, 0) に上向きで作り、面の向きに合わせて回してから動かす
@@ -473,8 +492,9 @@ function evalFeatures(features, report) {
           let cutter = revCutter({ x: 0, y: 0, pts, through: f.through }, 0, -T);
           const rot = TOOL_ROT[n.map((c) => Math.round(c)).join(',')];
           if (rot) cutter = cutter.rotate(rot[0], [0, 0, 0], rot[1]);
-          const P0 = pointOnFace(ax, zc, f.at);
+          const P0 = pointOnFace(ax, zc, at);
           body.shape = body.shape.cut(cutter.translate(P0[0], P0[1], P0[2]));
+        }
         }
       } else { // fillet / chamfer
         const refId = f.body || (f.edges.of && f.edges.of[0].id) || null, body = ctx.bodyOf(refId);

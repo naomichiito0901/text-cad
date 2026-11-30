@@ -143,12 +143,12 @@ fs.mkdirSync(S, { recursive: true });
   await errCase('面の名前が違う', [...base, { hole: { on: 'ue', at: [5, 5], diameter: 3 } }], /面の名前「ue」は top \/ bottom \/ front \/ back \/ left \/ right/);
   await errCase('id がない面', [...base, { hole: { on: 'x.top', at: [5, 5], diameter: 3 } }], /id「x」の押し出しがありません/);
   await errCase('スケッチがない', [{ extrude: { id: 'e', sketch: 'nothing', depth: 5 } }], /スケッチ「nothing」がありません/);
-  await errCase('revolve はまだ使えない', [{ revolve: { id: 'r' } }], /revolve は、まだ使えません/);
+  await errCase('pattern は単独の項目にできない', [{ pattern: {} }], /pattern は単独の項目ではありません/);
   await errCase('id の重複', [{ sketch: { id: 'a', rect: [5, 5] } }, { sketch: { id: 'a', rect: [5, 5] } }], /id「a」が重複/);
   await errCase('辺が 0 本', [...base, { fillet: { edges: { type: 'circle' }, radius: 1 } }], /edges で選ばれた辺が 0 本でした/);
   await errCase('辺の数が expect と違う', [...base, { chamfer: { edges: { of: 'top', expect: 5 }, distance: 1 } }], /4 本です \(expect: 5\)/);
   await errCase('穴が深すぎる', [...base, { hole: { on: 'top', at: [10, 15], diameter: 4, depth: 45 } }], /厚さ .* 以上です/);
-  await errCase('押し出しがない', [{ sketch: { id: 's', rect: [5, 5] } }], /押し出し \(extrude\) が 1 つ以上必要/);
+  await errCase('押し出しがない', [{ sketch: { id: 's', rect: [5, 5] } }], /押し出し \(extrude\) か回転 \(revolve\) が 1 つ以上必要/);
   await errCase('図形が 2 つ', [{ sketch: { id: 's', rect: [5, 5], circle: 3 } }], /図形は rect \/ circle \/ slot \/ polyline \/ polygon のうち 1 つだけ/);
   await errCase('フィレットが大きすぎる', [...base, { fillet: { edges: { parallel: 'z' }, radius: 50 } }], /features の 3 番目 \(fillet\): フィレットを付けられませんでした/);
 
