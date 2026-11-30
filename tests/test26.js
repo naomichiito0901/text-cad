@@ -148,7 +148,7 @@ fs.mkdirSync(S, { recursive: true });
   await errCase('辺が 0 本', [...base, { fillet: { edges: { type: 'circle' }, radius: 1 } }], /edges で選ばれた辺が 0 本でした/);
   await errCase('辺の数が expect と違う', [...base, { chamfer: { edges: { of: 'top', expect: 5 }, distance: 1 } }], /4 本です \(expect: 5\)/);
   await errCase('穴が深すぎる', [...base, { hole: { on: 'top', at: [10, 15], diameter: 4, depth: 45 } }], /厚さ .* 以上です/);
-  await errCase('押し出しがない', [{ sketch: { id: 's', rect: [5, 5] } }], /押し出し \(extrude\) が 1 つ以上必要/);
+  await errCase('押し出しがない', [{ sketch: { id: 's', rect: [5, 5] } }], /押し出し \(extrude\) か回転 \(revolve\) が 1 つ以上必要/);
   await errCase('図形が 2 つ', [{ sketch: { id: 's', rect: [5, 5], circle: 3 } }], /図形は rect \/ circle \/ slot \/ polyline \/ polygon のうち 1 つだけ/);
   await errCase('フィレットが大きすぎる', [...base, { fillet: { edges: { parallel: 'z' }, radius: 50 } }], /features の 3 番目 \(fillet\): フィレットを付けられませんでした/);
 
