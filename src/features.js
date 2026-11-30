@@ -166,7 +166,7 @@ function parseFeatures(items, label, dimItems) {
         ids.sides = ids.sides || new Map();
         ids.sides.set(id, new Set(sk.shape.k === 'poly' ? sk.shape.names.filter(Boolean) : []));
       }
-      out.push({ t: 'extrude', id, mode, sk, depth: through ? null : pos(p.depth, `${ww} の depth`), through, dir, body, target });
+      out.push({ t: 'extrude', id, mode, sk, depth: through ? null : pos(p.depth, `${ww} の depth`), through, dir, body, target, tol: p.tol === undefined ? '' : String(p.tol), finish: p.finish === undefined ? '' : String(p.finish) });
     } else if (type === 'hole') {
       if (p.on === undefined) fail(`${ww}: on (穴をあける面) が必要です。 例: on: top`);
       const on = parseFaceRef(p.on, `${ww} の on`, ids);
@@ -214,7 +214,7 @@ function expandMech(mech) {
     const [x0, y0, z0] = b.at, [w, d, h] = b.size;
     cm(`box「${b.name}」${b.size.map(rnd).join(' × ')}`);
     items.push({ sketch: { id: `${b.name}_sk`, plane: 'XY', at: rnd(z0), origin: [rnd(x0), rnd(y0)], rect: [w, d], ...(b.cr ? { corner_radius: b.cr } : {}) } });
-    items.push({ extrude: { id: b.name, sketch: `${b.name}_sk`, depth: h, body: 'new' } });
+    items.push({ extrude: { id: b.name, sketch: `${b.name}_sk`, depth: h, body: 'new', ...(b.tol ? { tol: b.tol } : {}), ...(b.finish ? { finish: b.finish } : {}) } });
     if (b.ct) items.push({ chamfer: { edges: { of: `${b.name}.top` }, distance: b.ct, body: b.name } });
     if (b.cb) items.push({ chamfer: { edges: { of: `${b.name}.bottom` }, distance: b.cb, body: b.name } });
     b.holes.forEach((hh) => {
@@ -234,7 +234,7 @@ function expandMech(mech) {
   mech.cyls.forEach((c) => {
     cm(`cylinder「${c.name}」φ${rnd(c.d)} × ${rnd(c.h)}`);
     items.push({ sketch: { id: `${c.name}_sk`, plane: 'XY', at: rnd(c.at[2]), origin: [rnd(c.at[0]), rnd(c.at[1])], circle: c.d } });
-    items.push({ extrude: { id: c.name, sketch: `${c.name}_sk`, depth: c.h, body: 'new' } });
+    items.push({ extrude: { id: c.name, sketch: `${c.name}_sk`, depth: c.h, body: 'new', ...(c.tol ? { tol: c.tol } : {}), ...(c.finish ? { finish: c.finish } : {}) } });
     if (c.ft) items.push({ fillet: { edges: { of: `${c.name}.top` }, radius: c.ft, body: c.name } });
     else if (c.ct) items.push({ chamfer: { edges: { of: `${c.name}.top` }, distance: c.ct, body: c.name } });
     if (c.fb) items.push({ fillet: { edges: { of: `${c.name}.bottom` }, radius: c.fb, body: c.name } });
@@ -342,9 +342,9 @@ function annotate(part, loc) {
     if (f.t === 'extrude' && f.mode === 'add') {
       const sk = f.sk, bb = rep.ext[f.id], sh = sk.shape;
       if (sk.plane === 'XY' && bb && sh.k === 'rect') {
-        boxes.set(f.id, { name: f.id, size: [bb[1][0] - bb[0][0], bb[1][1] - bb[0][1], bb[1][2] - bb[0][2]], at: bb[0].slice(), holes: [], slots: [], tol: '', finish: '', cr: sh.r || 0, ct: 0, cb: 0 });
+        boxes.set(f.id, { name: f.id, size: [bb[1][0] - bb[0][0], bb[1][1] - bb[0][1], bb[1][2] - bb[0][2]], at: bb[0].slice(), holes: [], slots: [], tol: f.tol || '', finish: f.finish || '', cr: sh.r || 0, ct: 0, cb: 0 });
       } else if (sk.plane === 'XY' && bb && sh.k === 'circle') {
-        cyls.set(f.id, { name: f.id, d: sh.d, h: bb[1][2] - bb[0][2], at: [(bb[0][0] + bb[1][0]) / 2, (bb[0][1] + bb[1][1]) / 2, bb[0][2]], tol: '', finish: '', ct: 0, cb: 0, ft: 0, fb: 0 });
+        cyls.set(f.id, { name: f.id, d: sh.d, h: bb[1][2] - bb[0][2], at: [(bb[0][0] + bb[1][0]) / 2, (bb[0][1] + bb[1][1]) / 2, bb[0][2]], tol: f.tol || '', finish: f.finish || '', ct: 0, cb: 0, ft: 0, fb: 0 });
       } else unmapped.push(nm(i, f));
     } else if (f.t === 'extrude') { // cut: 貫通の長穴 (XY 平面) だけ
       const sk = f.sk, box = boxes.get(f.target);

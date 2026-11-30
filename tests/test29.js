@@ -37,7 +37,7 @@ function firstDiff(a, b) {
   let total = 0;
   for (const [k, c] of Object.entries(frozen)) {
     if (c.yaml) await set(c.yaml); else if (c.btn) { await p.click(c.btn); await p.waitForTimeout(900); await p.evaluate(() => window.__cad.settled()); } else await set(initial);
-    const spec = await p.evaluate(() => window.__cad.jsyaml.load(document.getElementById('editor').value));
+    const spec = await p.evaluate(() => window.__cad.jsyaml.load(document.getElementById('editor').value, { schema: window.__cad.jsyaml.JSON_SCHEMA }));
     const yaml2 = await p.evaluate((sp) => {
       const A = window.__cad, items = (m) => A.expandMech(m).filter((x) => !x.comment), s2 = JSON.parse(JSON.stringify(sp)), mech = A.parseMech(sp);
       if (mech.assembly) mech.assembly.defs.forEach((d) => { delete s2.components[d.key].parts; s2.components[d.key].features = items(d.mech); }); else { delete s2.parts; s2.features = items(mech); }
