@@ -240,18 +240,8 @@ function parseParts(items, label) {
 }
 
 const ROT = { 0: (x, y) => [x, y], 90: (x, y) => [-y, x], 180: (x, y) => [-x, -y], 270: (x, y) => [y, -x] };
-/* 部品定義(components)と配置(assembly)を、ワールド座標の形状に展開する */
-function parseAssembly(spec) {
-  const comps = spec.components;
-  if (!isObj(comps) || !Object.keys(comps).length) fail('components: は「部品キー: {title, material, parts}」の形式で書いてください');
-  const defs = new Map();
-  Object.keys(comps).forEach((key, i) => {
-    const c = comps[key];
-    if (!isObj(c)) fail(`components の「${key}」は {title, material, parts} の形式で書いてください`);
-    if (c.parts === undefined && c.features !== undefined) featuresNotConnected(c.features, `components.${key}.features`);
-    if (!Array.isArray(c.parts)) fail(`components の「${key}」に parts: の一覧が必要です`);
-    defs.set(key, { key, n: i + 1, title: sstr(c.title) || key, material: sstr(c.material), drawing_no: sstr(c.drawing_no), mech: parseParts(c.parts, `components.${key}.parts`) });
-  });
+/* assembly: (配置) を読む。 parts: の部品も features: の部品も同じ */
+function parseInsts(spec, defs) {
   const insts = [], used = new Set();
   list(spec, 'assembly', true).forEach((it, i) => {
     const w = `assembly の ${i + 1} 番目`;
@@ -267,6 +257,20 @@ function parseAssembly(spec) {
     insts.push({ id, part, rotate, at: vec(it.at, 3, `${w} の at`, [0, 0, 0]) });
   });
   if (!insts.length) fail('assembly に配置する部品がありません');
+  return insts;
+}
+/* 部品定義(components)と配置(assembly)を、ワールド座標の形状に展開する */
+function parseAssembly(spec) {
+  const comps = spec.components;
+  if (!isObj(comps) || !Object.keys(comps).length) fail('components: は「部品キー: {title, material, parts}」の形式で書いてください');
+  const defs = new Map();
+  Object.keys(comps).forEach((key, i) => {
+    const c = comps[key];
+    if (!isObj(c)) fail(`components の「${key}」は {title, material, parts} の形式で書いてください`);
+    if (!Array.isArray(c.parts)) fail(`components の「${key}」に parts: の一覧が必要です`);
+    defs.set(key, { key, n: i + 1, title: sstr(c.title) || key, material: sstr(c.material), drawing_no: sstr(c.drawing_no), mech: parseParts(c.parts, `components.${key}.parts`) });
+  });
+  const insts = parseInsts(spec, defs);
   const boxes = [], cyls = [];
   insts.forEach((ins) => {
     const rot = ROT[ins.rotate], def = defs.get(ins.part);
@@ -295,13 +299,8 @@ function parseAssembly(spec) {
   });
   return { boxes, cyls, assembly: { defs: [...defs.values()], insts } };
 }
-// features: は、書き方を確かめたあと、今は形・図面につなげていないことを知らせる (5-3 で接続する)
-function featuresNotConnected(items, label) {
-  const n = parseFeatures(items, label).length;
-  fail(`${label} (${n} 件) の書き方を確認しました。 features の 3D 表示・図面への接続は、次の段階で対応します。 今は parts: をお使いください`);
-}
 function parseMech(spec) {
-  if (spec.features !== undefined && spec.parts === undefined && spec.components === undefined) featuresNotConnected(spec.features, 'features');
+  if (spec.features !== undefined || (isObj(spec.components) && Object.values(spec.components).some((c) => isObj(c) && c.features !== undefined))) return parseFeatureMech(spec);
   if (spec.components !== undefined || spec.assembly !== undefined) return parseAssembly(spec);
   return parseParts(list(spec, 'parts', true), 'parts');
 }
@@ -441,6 +440,16 @@ function csgCyl(c) {
 
 function build3dMech(spec) {
   const m = parseMech(spec), meshes = [];
+  if (m.features) { // features の部品: 計算エンジンが作ったメッシュ (まだ求まっていなければ空。 求まったら描き直す)
+    ((m.featInfo && m.featInfo.meshes) || []).forEach((q) => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(q.vertices, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(q.normals, 3));
+      geo.setIndex(q.triangles);
+      meshes.push({ geo, color: 0x9fb0c3, name: q.name, csg: false });
+    });
+    return { kind: '3d', meshes };
+  }
   m.boxes.forEach((b) => {
     let geo, csg = false;
     if (needsCSG(b)) { geo = geom3ToBuffer(csgBox(b)); csg = true; }

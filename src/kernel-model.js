@@ -3,6 +3,7 @@
 // 図面・干渉チェックと同じ解釈で形状を作るため、穴の形は既存の関数をそのまま使う。
 function kernelModelOf(solids) {
   return solids.map((s) => {
+    if (s.kind === 'feat') return { kind: 'feat', name: s.name, inst: s.inst, part: s.partLabel, features: s.features, placement: s.placement };
     if (s.kind === 'cyl') {
       return { kind: 'cyl', name: s.name, inst: s.inst, part: s.partLabel, cx: s.cx, cy: s.cy, r: s.r, z0: s.z0, z1: s.z1, ct: s.ct || 0, cb: s.cb || 0, ft: s.ft || 0, fb: s.fb || 0 };
     }
@@ -105,6 +106,26 @@ function viewsFor(solids, onDone) {
     if (viewsCache.size > 16) viewsCache.delete(viewsCache.keys().next().value);
     viewsCache.set(key, e);
     Kernel.call('views', { model: JSON.parse(key) }).then((r) => { e.edges = r; e.state = 'done'; }, () => { e.state = 'unavailable'; }).then(() => onDone && onDone());
+  }
+  return e;
+}
+
+// features の部品: 計算エンジンで形を作り、外形・3D 表示用のメッシュを求める (非同期)。 結果は部品の記述ごとに覚える。
+// state: 'pending' / 'done' (info: { parts: 配置ごとの外形 (組立は配置ごと、単品は 1 つ), locals: 部品ごとの外形 (部品の座標), meshes }) /
+//        'error' (error: 理由。 features の何番目かを含む文) / 'unavailable' (計算エンジンが使えない)
+// 求まったら featuresHook() を呼ぶ (画面の描き直し)
+const featureCache = new Map();
+let featuresHook = null;
+function featureInfoFor(parts) {
+  const key = JSON.stringify(parts);
+  let e = featureCache.get(key);
+  if (!e) {
+    e = { state: 'pending', info: null, error: '' };
+    if (featureCache.size > 12) featureCache.delete(featureCache.keys().next().value);
+    featureCache.set(key, e);
+    Kernel.call('buildFeatures', { parts, local: true, mesh: true }).then((r) => { e.info = r; e.state = 'done'; }, (err) => {
+      if (Kernel.state.phase === 'error') e.state = 'unavailable'; else { e.state = 'error'; e.error = String((err && err.message) || err); }
+    }).then(() => featuresHook && featuresHook());
   }
   return e;
 }

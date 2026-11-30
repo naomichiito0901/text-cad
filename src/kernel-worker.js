@@ -77,6 +77,7 @@ function slotCutter(sl, zTop, zBot) {
 }
 
 function makeSolid(m) {
+  if (m.kind === 'feat') return placeShape(evalFeatures(m.features), m.placement); // features の部品 (形は、部品全体で 1 つ)
   let s;
   if (m.kind === 'cyl') {
     s = R.drawCircle(m.r).sketchOnPlane('XY', m.z0).extrude(m.z1 - m.z0).translate(m.cx, m.cy, 0);
@@ -606,9 +607,16 @@ const ops = {
     return out;
   },
   // features から部品ごとの形を作り、体積・表面積・面の数・立体の数・外形・有効性を返す (withStep: STEP も返す)
-  async buildFeatures({ parts, withStep, format = 'AP242' }) {
+  async buildFeatures({ parts, withStep, format = 'AP242', local, mesh }) {
+    const out = {};
+    if (local || mesh) { // 部品の座標での形 (外形) と、メッシュ
+      out.locals = parts.map((p) => { const sh = evalFeatures(p.features); const b = boundsOf(sh); return { key: p.key, bbox: [b[0].slice(), b[1].slice()] }; });
+    }
     const shapes = featureShapes(parts);
-    const out = { parts: shapes.map((x) => ({ key: x.key, inst: x.inst, ...measureShape(x.shape) })) };
+    out.parts = shapes.map((x) => ({ key: x.key, inst: x.inst, ...measureShape(x.shape) }));
+    if (mesh) {
+      out.meshes = shapes.map((x) => { const m = x.shape.mesh({ tolerance: 0.05, angularTolerance: 0.15 }); return { name: x.inst || x.key || 'part', vertices: Array.from(m.vertices), normals: Array.from(m.normals), triangles: Array.from(m.triangles) }; });
+    }
     if (withStep) out.step = stepAscii(await exportStepAs(shapes.map((x) => ({ name: x.inst || x.key || 'part', shape: x.shape })), format));
     return out;
   },
