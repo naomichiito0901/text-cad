@@ -147,7 +147,6 @@ fs.mkdirSync(S, { recursive: true });
   await errCase('id の重複', [{ sketch: { id: 'a', rect: [5, 5] } }, { sketch: { id: 'a', rect: [5, 5] } }], /id「a」が重複/);
   await errCase('辺が 0 本', [...base, { fillet: { edges: { type: 'circle' }, radius: 1 } }], /edges で選ばれた辺が 0 本でした/);
   await errCase('辺の数が expect と違う', [...base, { chamfer: { edges: { of: 'top', expect: 5 }, distance: 1 } }], /4 本です \(expect: 5\)/);
-  await errCase('穴が下向きの面', [...base, { hole: { on: 'bottom', at: [5, 5], diameter: 3 } }], /上向き \(top など/);
   await errCase('穴が深すぎる', [...base, { hole: { on: 'top', at: [10, 15], diameter: 4, depth: 45 } }], /厚さ .* 以上です/);
   await errCase('押し出しがない', [{ sketch: { id: 's', rect: [5, 5] } }], /押し出し \(extrude\) が 1 つ以上必要/);
   await errCase('図形が 2 つ', [{ sketch: { id: 's', rect: [5, 5], circle: 3 } }], /図形は rect \/ circle \/ slot \/ polyline \/ polygon のうち 1 つだけ/);

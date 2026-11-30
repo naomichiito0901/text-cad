@@ -23,35 +23,52 @@ function faceName(nm, ww) {
   if (!n) fail(`${ww}: 面の名前「${nm}」は ${FACE_HELP} のいずれかです`);
   return n;
 }
-/* 面の指定を読む: 'top' / 'body.top' / {normal: '+z', z: 12} → { id, name, normal, at } */
+/* 面の指定を読む: 'top' / 'body.top' / 'body.side.a' (多角形の辺の名前) / {normal: '+z', z: 12} / {face: 'top', which: 1}
+   → { id, name, side, normal, at, which }。 which: 同じ向きの面が複数の高さにあるとき、外側から数えた何番目か */
 function parseFaceRef(v, ww, ids) {
   if (typeof v === 'string') {
-    const s = v.trim(), k = s.lastIndexOf('.');
-    const id = k > 0 ? s.slice(0, k) : null, name = faceName(k > 0 ? s.slice(k + 1) : s, ww);
+    const s = v.trim(), parts = s.split('.');
+    let id = null, side = null, nm = s;
+    if (parts.length === 3 && parts[1] === 'side') { id = parts[0]; side = parts[2]; nm = null; }
+    else if (parts.length === 2) { id = parts[0]; nm = parts[1]; }
+    else if (parts.length !== 1) fail(`${ww}: 面の指定「${s}」は、top や body.top、body.side.名前 の形式で書いてください`);
     if (id !== null && !ids.has(id)) fail(`${ww}: 面「${s}」の id「${id}」の押し出しがありません (これまでの id: ${[...ids].join(' / ') || 'なし'})`);
-    return { id, name, normal: FACE_NAMES[name].slice(), at: null };
+    if (side !== null) {
+      const names = (ids.sides && ids.sides.get(id)) || new Set();
+      if (!names.has(side)) fail(`${ww}: 面「${s}」の側面の名前「${side}」がありません (${names.size ? `${id} の側面の名前: ${[...names].join(' / ')}` : `${id} のスケッチ (polyline) に、側面の名前が付いていません。 点を {p: [x, y], name: 名前} の形式で書くと付けられます`})`);
+      return { id, name: null, side, normal: null, at: null, which: null };
+    }
+    const name = faceName(nm, ww);
+    return { id, name, side: null, normal: FACE_NAMES[name].slice(), at: null, which: null };
   }
   if (isObj(v)) {
+    let which = null;
+    if (v.which !== undefined) { if (!Number.isInteger(v.which) || v.which < 1) fail(`${ww}: which は 1 以上の整数です (外側から数えた何番目か)`); which = v.which; }
+    if (v.face !== undefined) {
+      const r = parseFaceRef(v.face, ww, ids);
+      return { ...r, which };
+    }
     const m = /^([+-])([xyz])$/.exec(String(v.normal ?? ''));
     if (!m) fail(`${ww}: 面の指定 {normal: +z, z: 12} の normal は +x / -x / +y / -y / +z / -z のいずれかです`);
     const normal = AXES[m[2]].map((c) => c * (m[1] === '-' ? -1 : 1));
     const at = v[m[2]] === undefined ? null : num(v[m[2]], `${ww} の ${m[2]}`);
-    return { id: null, name: null, normal, at };
+    return { id: null, name: null, side: null, normal, at, which };
   }
-  fail(`${ww}: 面は 'top' や 'body.top'、または {normal: +z, z: 12} の形式で指定してください`);
+  fail(`${ww}: 面は 'top' や 'body.top'、または {normal: +z, z: 12}、{face: top, which: 1} の形式で指定してください`);
 }
-function parseEdgeSel(v, ww, ids) {
-  if (typeof v === 'string') v = { of: v };
+function parseEdgeSel(v, ww, ids, nested) {
+  if (typeof v === 'string' || Array.isArray(v)) v = { of: v };
   if (!isObj(v)) fail(`${ww}: edges は {parallel: z} や {of: top} の形式で指定してください`);
-  const known = ['parallel', 'of', 'type', 'radius', 'expect'];
+  const known = nested ? ['parallel', 'of', 'type', 'radius'] : ['parallel', 'of', 'type', 'radius', 'expect', 'except'];
   Object.keys(v).forEach((k) => { if (!known.includes(k)) fail(`${ww}: edges の「${k}」は使えません (${known.join(' / ')})`); });
   if (v.parallel === undefined && v.of === undefined && v.type === undefined && v.radius === undefined) fail(`${ww}: edges には条件が必要です (parallel / of / type / radius)`);
-  const e = { parallel: null, of: null, type: null, radius: null, expect: null };
+  const e = { parallel: null, of: null, type: null, radius: null, expect: null, except: null };
   if (v.parallel !== undefined) { if (!AXES[v.parallel]) fail(`${ww}: parallel は x / y / z のいずれかです`); e.parallel = v.parallel; }
-  if (v.of !== undefined) e.of = parseFaceRef(v.of, `${ww} の of`, ids);
+  if (v.of !== undefined) e.of = (Array.isArray(v.of) ? v.of : [v.of]).map((r) => parseFaceRef(r, `${ww} の of`, ids));
   if (v.type !== undefined) { if (v.type !== 'line' && v.type !== 'circle') fail(`${ww}: type は line か circle です`); e.type = v.type; }
   if (v.radius !== undefined) e.radius = pos(v.radius, `${ww} の radius`);
   if (v.expect !== undefined) { if (!Number.isInteger(v.expect) || v.expect < 1) fail(`${ww}: expect は 1 以上の整数です`); e.expect = v.expect; }
+  if (v.except !== undefined) e.except = parseEdgeSel(v.except, `${ww} の except`, ids, true);
   return e;
 }
 /* スケッチ (平面・位置・図形 1 つ) を読む */
@@ -80,10 +97,12 @@ function parseSketchBody(p, ww, ids) {
     if (len <= w) fail(`${ww}: slot の length (全長) は width (幅) より大きくしてください`);
     shape = { k: 'slot', w, len, dir };
   } else if (k === 'polyline') {
-    if (!Array.isArray(v) || v.length < 3) fail(`${ww}: polyline は [[x, y], ...] の形式で、3 点以上を書いてください (最後は自動で最初につながります)`);
-    const pts = v.map((q, i) => vec(q, 2, `${ww} の polyline の ${i + 1} 点目`));
+    if (!Array.isArray(v) || v.length < 3) fail(`${ww}: polyline は [[x, y], ...] (または {p: [x, y], name: 名前}) の形式で、3 点以上を書いてください (最後は自動で最初につながります。 名前は、その点から次の点への辺 = 側面の名前です)`);
+    const names = v.map((q) => (isObj(q) && q.name !== undefined ? String(q.name) : null));
+    names.forEach((nm, i) => { if (nm !== null && (!/^[A-Za-z_][\w]*$/.test(nm) || names.indexOf(nm) !== i)) fail(`${ww}: polyline の辺の名前「${nm}」は、英数字と _ だけで、重複しないものにしてください`); });
+    const pts = v.map((q, i) => vec(isObj(q) ? q.p : q, 2, `${ww} の polyline の ${i + 1} 点目`));
     pts.forEach((q, i) => { const r = pts[(i + 1) % pts.length]; if (Math.hypot(q[0] - r[0], q[1] - r[1]) < 1e-9) fail(`${ww}: polyline の ${i + 1} 点目と次の点が同じ位置です`); });
-    shape = { k: 'poly', pts };
+    shape = { k: 'poly', pts, names };
   } else {
     if (!isObj(v)) fail(`${ww}: polygon は {sides: 6, diameter: 20} の形式で書いてください`);
     if (!Number.isInteger(v.sides) || v.sides < 3) fail(`${ww}: polygon の sides は 3 以上の整数です`);
@@ -141,7 +160,12 @@ function parseFeatures(items, label) {
       }
       let id = p.id === undefined ? null : String(p.id);
       if (id !== null) claim(id, ww);
-      if (mode === 'add') { if (id === null) id = `body${++bodies}`, claim(id, ww); ids.add(id); }
+      if (mode === 'add') {
+        if (id === null) id = `body${++bodies}`, claim(id, ww);
+        ids.add(id);
+        ids.sides = ids.sides || new Map();
+        ids.sides.set(id, new Set(sk.shape.k === 'poly' ? sk.shape.names.filter(Boolean) : []));
+      }
       out.push({ t: 'extrude', id, mode, sk, depth: through ? null : pos(p.depth, `${ww} の depth`), through, dir, body, target });
     } else if (type === 'hole') {
       if (p.on === undefined) fail(`${ww}: on (穴をあける面) が必要です。 例: on: top`);
