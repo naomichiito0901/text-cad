@@ -259,6 +259,169 @@ function dropInterior(raw, polys) {
   return { visible: raw.visible.filter(keep), hidden: raw.hidden.filter(keep), __filtered: true };
 }
 
+// ---- features の評価 ----------------------------------------------------------
+// main スレッドの parseFeatures() が確かめた features (スケッチ・押し出し・切り取り・穴・フィレット・面取り) から、部品の形を作る。
+// 立体は「ボディ」の集まり。 押し出し (add) は、今のボディにつなげる (merge) か、別のボディにする (new)。 部品の最後に、全ボディを融合する (今の parts: と同じ)。
+const FACE_DIR = { top: [0, 0, 1], bottom: [0, 0, -1], front: [0, -1, 0], back: [0, 1, 0], left: [-1, 0, 0], right: [1, 0, 0] };
+const AX_INDEX = (n) => (Math.abs(n[0]) > 0.5 ? 0 : Math.abs(n[1]) > 0.5 ? 1 : 2);
+const unitV = (v) => { const L = Math.hypot(v.x, v.y, v.z) || 1; return [v.x / L, v.y / L, v.z / L]; };
+const EPS_F = 1e-6;
+const boundsOf = (shape) => shape.boundingBox.bounds;
+
+class FeatureCtx {
+  constructor() { this.bodies = []; this.byId = new Map(); this.ext = new Map(); }
+  get current() { return this.bodies[this.bodies.length - 1] || null; }
+  bodyOf(id, ww) {
+    const b = id ? this.byId.get(id) : this.current;
+    if (!b) throw new Error(id ? `id「${id}」のボディがありません` : 'まだボディ (押し出し) がありません');
+    return b;
+  }
+}
+// 面の指定 ref ({id, name, normal, at}) に当てはまる平面を返す: [{ axis, coord, face }]
+function selectFaces(ctx, ref) {
+  const body = ctx.bodyOf(ref.id), n = ref.normal, ax = AX_INDEX(n), sg = n[ax] > 0 ? 1 : -1;
+  let want = null;
+  if (ref.at !== null) want = ref.at;
+  else { const bb = ref.id ? ctx.ext.get(ref.id) : boundsOf(body.shape); want = sg > 0 ? bb[1][ax] : bb[0][ax]; }
+  const out = [];
+  body.shape.faces.forEach((f) => {
+    if (f.geomType !== 'PLANE') return;
+    const fn = unitV(f.normalAt()), c = f.center;
+    if (fn[0] * n[0] + fn[1] * n[1] + fn[2] * n[2] < 0.9999) return;
+    const coord = [c.x, c.y, c.z][ax];
+    if (Math.abs(coord - want) < EPS_F) out.push({ axis: ax, coord, face: f });
+  });
+  return out;
+}
+const describeRef = (r) => (r.name ? `${r.id ? r.id + '.' : ''}${r.name}` : `{normal: ${r.normal.map((c, i) => (c ? (c > 0 ? '+' : '-') + 'xyz'[i] : '')).join('')}${r.at !== null ? `, ${'xyz'[AX_INDEX(r.normal)]}: ${r.at}` : ''}}`);
+// 辺の条件 (edges) に当てはまる辺かどうかを判定する関数。 count: 当てはまる辺の本数
+function edgePredicate(ctx, body, sel) {
+  const planes = sel.of ? selectFaces(ctx, sel.of) : null;
+  if (planes && !planes.length) throw new Error(`面「${describeRef(sel.of)}」が見つかりません`);
+  const P = (e, t) => { const v = e.pointAt(t); return [v.x, v.y, v.z]; };
+  return (e) => {
+    if (planes && !planes.some((pl) => [0, 0.5, 1].every((t) => Math.abs(P(e, t)[pl.axis] - pl.coord) < EPS_F))) return false;
+    const type = e.geomType;
+    if (sel.parallel) {
+      if (type !== 'LINE') return false;
+      const a = P(e, 0), b = P(e, 1), L = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), ax = { x: 0, y: 1, z: 2 }[sel.parallel];
+      if (Math.abs(Math.abs(b[ax] - a[ax]) / L - 1) > 1e-6) return false;
+    }
+    if (sel.type === 'line' && type !== 'LINE') return false;
+    if (sel.type === 'circle' && type !== 'CIRCLE') return false;
+    if (sel.radius !== null) {
+      if (type !== 'CIRCLE') return false;
+      const [p1, p2, p3] = [P(e, 0.1), P(e, 0.4), P(e, 0.7)], a = Math.hypot(...p2.map((v, i) => v - p3[i])), b = Math.hypot(...p1.map((v, i) => v - p3[i])), c = Math.hypot(...p1.map((v, i) => v - p2[i]));
+      const s2 = (a + b + c) / 2, area = Math.sqrt(Math.max(s2 * (s2 - a) * (s2 - b) * (s2 - c), 0)), r = area > 0 ? (a * b * c) / (4 * area) : Infinity;
+      if (Math.abs(r - sel.radius) > 1e-4) return false;
+    }
+    return true;
+  };
+}
+function sketchSolid(sk, lo, hi, resolvedAt) {
+  // スケッチの図形を、軸方向 (XY は +z、XZ は +y、YZ は +x) の範囲 [lo, hi] に押し出した立体
+  const L = hi - lo, [ox, oy] = sk.origin, sh = sk.shape;
+  let drawing, dx = 0, dy = 0;
+  if (sh.k === 'rect') { drawing = sh.r ? R.drawRoundedRectangle(sh.w, sh.d, sh.r) : R.drawRectangle(sh.w, sh.d); dx = sh.w / 2; dy = sh.d / 2; }
+  else if (sh.k === 'circle') drawing = R.drawCircle(sh.d / 2);
+  else if (sh.k === 'slot') { drawing = R.drawRoundedRectangle(sh.len, sh.w, sh.w / 2); if (sh.dir === 'y') drawing = drawing.rotate(90); }
+  else if (sh.k === 'polygon') drawing = R.drawPolysides(sh.d / 2, sh.n);
+  else { let pen = R.draw(sh.pts[0]); for (let i = 1; i < sh.pts.length; i++) pen = pen.lineTo(sh.pts[i]); drawing = pen.close(); }
+  let plane, loc;
+  if (sk.plane === 'XY') { plane = new R.Plane([0, 0, lo], [1, 0, 0], [0, 0, 1]); loc = (a, b) => [a, b, 0]; }
+  else if (sk.plane === 'XZ') { plane = new R.Plane([0, hi, 0], [1, 0, 0], [0, -1, 0]); loc = (a, b) => [a, 0, b]; } // 面の法線は -y。 +y 向きに押し出すため、終わりの側から押し出す
+  else { plane = new R.Plane([lo, 0, 0], [0, 1, 0], [1, 0, 0]); loc = (a, b) => [0, a, b]; }
+  void resolvedAt;
+  return drawing.sketchOnPlane(plane).extrude(L).translate(...loc(dx + ox, dy + oy));
+}
+function sketchAxis(sk) { return sk.plane === 'XY' ? 2 : sk.plane === 'XZ' ? 1 : 0; }
+function measureShape(shape) {
+  const b = boundsOf(shape);
+  return { volume: R.measureVolume(shape), area: R.measureArea(shape), faces: shape.faces.length, solids: shape.solids.length, valid: isValid(shape), bbox: [b[0].slice(), b[1].slice()] };
+}
+
+// 部品 1 つ分の features から形を作る (部品の座標)
+function evalFeatures(features) {
+  const ctx = new FeatureCtx();
+  features.forEach((f, i) => {
+    const what = `features の ${i + 1} 番目 (${f.t === 'extrude' ? (f.mode === 'cut' ? 'cut' : 'extrude') : f.t}${f.id ? ' ' + f.id : ''})`;
+    try {
+      if (f.t === 'sketch') return;
+      if (f.t === 'extrude') {
+        const sk = f.sk, ax = sketchAxis(sk), M = 1;
+        let at = sk.at;
+        if (typeof at === 'object') {
+          const fs = selectFaces(ctx, at.ref);
+          if (!fs.length) throw new Error(`スケッチの位置「${describeRef(at.ref)}」の面が見つかりません`);
+          if (fs.some((q) => q.axis !== ax || Math.abs(q.coord - fs[0].coord) > EPS_F)) throw new Error(`スケッチの位置「${describeRef(at.ref)}」が、スケッチの平面 ${sk.plane} と平行な 1 つの高さに決まりません`);
+          at = fs[0].coord;
+        }
+        if (f.mode === 'add') {
+          const L = f.depth, lo = f.dir === 'up' ? at : f.dir === 'down' ? at - L : at - L / 2;
+          const solid = sketchSolid(sk, lo, lo + L);
+          const bb = boundsOf(solid);
+          ctx.ext.set(f.id, [bb[0].slice(), bb[1].slice()]);
+          if (f.body === 'new' || !ctx.current) { const body = { shape: solid }; ctx.bodies.push(body); ctx.byId.set(f.id, body); } else { const cur = ctx.current; cur.shape = cur.shape.fuse(solid); ctx.byId.set(f.id, cur); }
+        } else {
+          const targets = f.target === 'all' ? ctx.bodies : [ctx.bodyOf(f.target)];
+          targets.forEach((body) => {
+            const bb = boundsOf(body.shape);
+            let lo, hi;
+            if (f.through) { lo = bb[0][ax] - M; hi = bb[1][ax] + M; }
+            else if (f.dir === 'up') { lo = at - M; hi = at + f.depth; } else if (f.dir === 'down') { lo = at - f.depth; hi = at + M; } else { lo = at - f.depth / 2 - M; hi = at + f.depth / 2 + M; }
+            body.shape = body.shape.cut(sketchSolid(sk, lo, hi));
+          });
+        }
+      } else if (f.t === 'hole') {
+        if (f.on.normal[2] !== 1) throw new Error('穴は、上向き (top など、法線が +z) の面にだけあけられます');
+        const body = ctx.bodyOf(f.on.id), fs = selectFaces(ctx, f.on);
+        if (!fs.length) throw new Error(`面「${describeRef(f.on)}」が見つかりません`);
+        if (fs.some((q) => Math.abs(q.coord - fs[0].coord) > EPS_F)) throw new Error(`面「${describeRef(f.on)}」が複数の高さにあります。 {normal: +z, z: 高さ} で高さを指定してください`);
+        const zTop = fs[0].coord, zBot = boundsOf(body.shape)[0][2], T = zTop - zBot;
+        const need = f.through ? 0 : f.depth;
+        if ((f.depth != null && f.depth >= T - 1e-9) || (f.kind === 'counterbore' && f.cbDepth >= T - 1e-9)) throw new Error(`穴の深さが、面から下のボディの厚さ (${+T.toFixed(6)}) 以上です`);
+        void need;
+        let cutter;
+        if (f.tilt) cutter = tiltCutter({ x: f.at[0], y: f.at[1], d: f.d, angle: f.tilt, dir: f.tdir }, zTop, zBot);
+        else {
+          const pts = f.steps.map((q, k) => ({ r: q.r, z: f.through && k === f.steps.length - 1 ? zBot : zTop - q.dz }));
+          cutter = revCutter({ x: f.at[0], y: f.at[1], pts, through: f.through }, zTop, zBot);
+        }
+        body.shape = body.shape.cut(cutter);
+      } else { // fillet / chamfer
+        const body = ctx.bodyOf(f.body || (f.edges.of && f.edges.of.id) || null), pred = edgePredicate(ctx, body, f.edges);
+        const n = body.shape.edges.filter(pred).length;
+        if (!n) throw new Error('edges で選ばれた辺が 0 本でした');
+        if (f.edges.expect !== null && n !== f.edges.expect) throw new Error(`edges で選ばれた辺が ${n} 本です (expect: ${f.edges.expect})`);
+        const finder = (e) => e.when(({ element }) => pred(element));
+        body.shape = f.t === 'fillet' ? body.shape.fillet(f.value, finder) : body.shape.chamfer(f.value, finder);
+      }
+    } catch (e) {
+      // OpenCascade の例外 (WebAssembly.Exception) には文章がない。 種類ごとに、見直す点を示す
+      const hint = { fillet: 'フィレットを付けられませんでした (radius が、その辺のまわりの形に対して大きすぎる可能性があります。 小さくしてください)', chamfer: '面取りを付けられませんでした (distance が、その辺のまわりの形に対して大きすぎる可能性があります。 小さくしてください)', hole: '穴を作れませんでした (位置・大きさ・深さを見直してください)', extrude: '形を作れませんでした (大きさ・位置・図形を見直してください)' }[f.t] || '形を作れませんでした';
+      throw new Error(`${what}: ${e instanceof Error && e.message ? e.message : hint}`);
+    }
+  });
+  let shape = ctx.bodies[0].shape;
+  for (const b of ctx.bodies.slice(1)) shape = shape.fuse(b.shape);
+  return shape;
+}
+// 配置 (組立: 回転 0/90/180/270 度のあと、移動) を付けた形
+function placeShape(shape, pl) {
+  let s = shape.clone();
+  if (pl && pl.rotate) s = s.rotate(pl.rotate, [0, 0, 0], [0, 0, 1]);
+  if (pl) s = s.translate(pl.at[0], pl.at[1], pl.at[2]);
+  return s;
+}
+function featureShapes(parts) {
+  const out = [];
+  parts.forEach((p) => {
+    const base = evalFeatures(p.features);
+    (p.placements || [null]).forEach((pl) => out.push({ key: p.key, inst: pl ? pl.id : null, shape: placeShape(base, pl) }));
+  });
+  return out;
+}
+
 // ---- 操作 (ops) ----------------------------------------------------------------
 const ops = {
   // 干渉: 部品どうしの共通部分の体積。 同じ部品 (inst が同じ) の立体どうしは調べない。
@@ -364,6 +527,27 @@ const ops = {
     }
     if (model.dbg) { out.__drops = drops; out.__edges = globalThis.__dbgEdges; }
     return out;
+  },
+  // features から部品ごとの形を作り、体積・表面積・面の数・立体の数・外形・有効性を返す (withStep: STEP も返す)
+  async buildFeatures({ parts, withStep, format = 'AP242' }) {
+    const shapes = featureShapes(parts);
+    const out = { parts: shapes.map((x) => ({ key: x.key, inst: x.inst, ...measureShape(x.shape) })) };
+    if (withStep) out.step = stepAscii(await exportStepAs(shapes.map((x) => ({ name: x.inst || x.key || 'part', shape: x.shape })), format));
+    return out;
+  },
+  // features の形と、今の parts: の形 (model) を、部品ごとに比べる: 指標の一致と、2 つの形の差の体積 (A−B と B−A)
+  async compareFeatures({ model, parts }) {
+    const legacy = fuseParts(model, model.map(makeSolid)), rows = [];
+    const lmap = new Map(legacy.map((p) => [p.key === null ? '_' : p.key, p]));
+    const shapes = featureShapes(parts);
+    for (const x of shapes) {
+      const l = lmap.get(x.inst === null ? '_' : x.inst);
+      if (!l) { rows.push({ inst: x.inst, error: '今の形に対応する部品がありません' }); continue; }
+      const vol = (sh) => { try { return R.measureVolume(sh); } catch (e) { return 0; } };
+      const ab = vol(l.shape.clone().cut(x.shape.clone())), ba = vol(x.shape.clone().cut(l.shape.clone()));
+      rows.push({ inst: x.inst, legacy: measureShape(l.shape), feat: measureShape(x.shape), aMinusB: ab, bMinusA: ba });
+    }
+    return { rows, unmatched: [...lmap.keys()].filter((k) => !shapes.some((x) => (x.inst === null ? '_' : x.inst) === k)) };
   },
   // 立体の記述から、部品ごとに融合した STEP / STL と、部品ごとの体積・表面積・面の数・有効性を返す。
   // format: STEP の形式 (AP242 | AP214)。 融合の前の体積 (volumeBefore) も返す

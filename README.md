@@ -37,6 +37,56 @@ WASM は外部 CDN を使わず、必ず同梱します(Web 版は `kernel/` を
 
 起動用 JavaScript への補正は `patches/` に差分で残しています(WASM 本体は改変しません)。詳しくは `patches/README.md`。
 
+## features 形式の YAML (機械部品。5-1: 書き方の確認と形の生成まで)
+
+`parts:`(箱・円柱・穴・長穴)に加えて、スケッチ → 押し出し → 切り取り・穴・フィレット・面取り、の順に書く **features** の書き方を用意しています。
+**今は、書き方の確認・形の生成(計算エンジン)・既存の `parts:` との同値性の確認までです。** 図面・3D 表示・STEP などへの接続は、次の段階で行います(それまで `features:` だけを書くと、書き方を確認したうえで、まだつなげていないことを知らせます)。
+工程 1 の「features に展開した結果」で、今の入力を features に直した例を見られます(読み取り専用。コピーできます)。
+
+```yaml
+features:                       # parts: の代わりに書く。 組立では components.<部品キー>.features:
+  - sketch: {id: base, plane: XY, at: 0, origin: [0, 0], rect: [80, 50], corner_radius: 5}
+  - extrude: {id: body, sketch: base, depth: 12}                    # +z へ 12
+  - hole: {on: body.top, at: [15, 15], diameter: 6.6, cbore_d: 11, cbore_depth: 6.5}
+  - chamfer: {edges: {of: top}, distance: 0.5}
+  - cut: {sketch: {plane: XY, at: top, origin: [40, 25], slot: {width: 8, length: 28}}, direction: down, through: true}
+```
+
+| 種類 | 主な項目 |
+|---|---|
+| `sketch` | `id`(必須)、`plane`(XY / XZ / YZ。既定 XY)、`at`(平面の位置。数値、または面の指定。既定 0)、`origin`([x, y]。既定 [0, 0])、図形を 1 つ: `rect: [幅, 奥行]`(角が `origin`。`corner_radius` を併記可)、`circle: 直径`(中心が `origin`)、`slot: {width, length, dir}`(中心が `origin`)、`polyline: [[x, y], ...]`(閉じた図形)、`polygon: {sides, diameter}` |
+| `extrude` | `sketch`(id、またはその場で書く)、`depth`、`direction`(up / down / both。既定 up)、`mode`(add / cut。既定 add)、`body`(merge = 今のボディにつなげる(既定) / new = 別のボディにする。ボディは部品の最後に融合します)、`id` |
+| `cut` | `extrude` の `mode: cut`。`through: true` で貫通。`target`(切るボディの id、または all。既定は今のボディ) |
+| `hole` | 今の `hole:` と同じ項目(`diameter` / `thread` / `depth` / `cbore_d` / `csk_d` / `tilt` / `fit` / `tol` など)。`on`(穴をあける面。上向きの面)、`at`(部品の座標の [x, y]) |
+| `fillet` / `chamfer` | `edges`(辺の選び方)、`radius` / `distance`、`body`(省略時は、`edges` の面があるボディ、なければ今のボディ) |
+
+`revolve`(回転体)・`pattern`(配列)は、まだ使えません。
+
+**面の名前と向き**(第三角法の図面に合わせています。図面の正面図は -y 側から、右側面図は +x 側から、上面図は +z 側から見ます)
+
+| 名前 | 日本語の別名 | 向き(その面の外向きの法線) | 見える図 |
+|---|---|---|---|
+| `front` | 手前 | -y | 正面図 |
+| `back` | 奥 | +y | (正面図の反対側) |
+| `right` | 右 | +x | 右側面図 |
+| `left` | 左 | -x | (右側面図の反対側) |
+| `top` | 上 | +z | 上面図 |
+| `bottom` | 下 | -z | (上面図の反対側) |
+
+エラーの表示には、英語の名前を使います。 `body.top` のように `id.名前` と書くと、その押し出しが作った面を指します。 `{normal: +z, z: 12}` のように、向きと高さで指定することもできます。
+**辺の選び方**(`edges`): `{parallel: z}`(z 方向の辺)、`{of: top}`(その面の外周の辺)、`type: line | circle`、`radius: 5`、`expect: 4`(本数が違えばエラー)を組み合わせます。
+
+**押し出しの向き**: XY 平面は +z へ、XZ 平面は +y へ(スケッチの縦が z)、YZ 平面は +x へ(スケッチの縦が z)押し出します。
+
+**今の `parts:` との対応**(工程 1 の展開結果と同じです): `box` は、角を原点にした `rect` のスケッチ + 押し出し(`body: new`)、角 R は `corner_radius`、面取りは `chamfer`。`cylinder` は `circle` + 押し出し + 端面の `chamfer` / `fillet`。`hole` は、箱の上面への `hole`。`slot` は、貫通の `cut`。
+組立の配置(`assembly:`)は、今までと同じ書き方のままです。
+
+### 既存の出力の凍結
+
+既存の YAML(形状ケース・サンプル・組立の 24 ケース)について、計算エンジンの出力(部品ごとの体積・表面積・面の数・立体の数)と、**全図面(断面図を含む)の DXF・SVG** を `tests/golden/legacy-v1.json.gz` に保存し、`tests/freeze.js` で、変わっていないことを毎回確かめます。
+今日の日付など毎回変わる部分は除き、数値は 0.002 mm の違いまで同じとみなします(ブラウザによる丸めの差のため)。
+出力を意図して変えたときだけ、`FREEZE_WRITE=1 node tests/freeze.js` で保存し直します(変えた理由を PR に書くこと)。
+
 ## 公開 (GitHub Pages)
 
 `main` への push で、GitHub Actions (`.github/workflows/pages.yml`) が「ビルド → 全テスト(Chromium・Firefox・WebKit)→ Pages へ公開」を自動で実行します。テストが 1 つでも失敗すると公開されません。
@@ -132,6 +182,9 @@ done
 | test22.js | 部品ごとの融合(接している・重なっている・離れている・組立)、干渉チェックが融合しても変わらないこと、離れた立体の警告(承認は可能)、`step_format`(AP214・AP242・省略・不正値・工程 1 の表示・形式を変えると承認が失効)、融合に失敗したときの理由の表示 |
 | test23.js | 断面図: 断面の面積を、立体の記述だけから高さごとに足し上げた理論値と照合 (全ケース・サンプルの約 230 断面)、ハッチ線の量が断面積と合うこと、計算エンジンが使えないときの案内と検図 (E06) での停止 |
 | test24.js | 三面図の線 (隠れ線処理): 手計算できる形状 (穴・座ぐり・円柱・手前の箱に隠れる線・組立) の実線・破線の長さと円の半径を理論値と照合、図面・DXF の破線の層、計算エンジンなしの案内と検図 E06 での停止、引出し線どうしが交差しないこと |
+| freeze.js | 既存 YAML の出力の凍結: 24 ケースの、計算エンジンの出力と全図面の DXF・SVG が、保存した内容と同じこと(今日の日付は除く) |
+| test26.js | features: 今の `parts:` を features に展開した形が、今の形と同じこと(体積・表面積・面の数・立体の数・外形・形の差の体積。24 ケース + 組立の回転・移動)。負の確認、6 つの面の名前(英語・日本語)の向き、XZ / YZ 平面の押し出しの向き、L 字・フィレットの理論値、書き方の誤りのエラー表示、工程 1 の展開結果の表示とコピー |
+| validate8.py | test26 の features の形の STEP を OpenCascade で読み直し、立体の数・体積・表面積が今の経路と一致し、理論式(validate6 と同じ)とも一致することを確認 |
 | validate7.py | test22 の STEP を OpenCascade で読み直し、立体の数、融合の前後の体積、表面積を理論式と照合 |
 | validate4.py | 納品 zip 内の DXF (audit)・STEP (有効性・体積)・IFC (要素数)・LICENSES.txt の同梱を検査 |
 

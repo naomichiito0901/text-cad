@@ -118,6 +118,47 @@ const slotSeg = (sl) => { const D = sl.len - sl.w, h = D / 2; return sl.dir === 
 const distSeg = (x, y, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy, t = L2 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / L2)) : 0; return Math.hypot(x - a[0] - dx * t, y - a[1] - dy * t); };
 const slotText = (sl) => `長穴 幅${nf(sl.w)} 長さ${nf(sl.len)}${sl.fit ? ' ' + sl.fit : ''}${sl.tol ? ' ' + sl.tol : ''}`;
 
+/* 穴 1 つの指定 (hole の値) を読む。 板厚 T が分かるときは、深さ・座ぐり・皿の大きさも確かめる (分からないときは T=Infinity)。 位置 (at) は穴の面での座標 */
+function parseHoleBase(p, ww, T) {
+  let thread = null;
+  if (p.thread !== undefined) {
+    const nm = String(p.thread).toUpperCase(), key = nm.replace('.', '_');
+    if (!THREADS[key]) fail(`${ww}: thread は ${Object.keys(THREADS).map((k) => k.replace('_', '.')).join(' / ')} のいずれかです`);
+    thread = { name: nm, D: parseFloat(nm.slice(1)), pitch: THREADS[key][0], drill: THREADS[key][1], depth: p.thread_depth === undefined ? null : pos(p.thread_depth, `${ww} の thread_depth`) };
+  }
+  const d = thread && p.diameter === undefined ? thread.drill : pos(p.diameter, `${ww} の diameter`);
+  const at = vec(p.at, 2, `${ww} の at`);
+  const types = ['through', 'blind', 'counterbore', 'countersink'];
+  let kind = p.type === undefined ? null : String(p.type);
+  if (kind !== null && !types.includes(kind)) fail(`${ww}: type は ${types.join(' / ')} のいずれかです`);
+  if (!kind) kind = p.cbore_d !== undefined ? 'counterbore' : p.csk_d !== undefined ? 'countersink' : 'through';
+  const h = { d, at, fit: sstr(p.fit), tol: sstr(p.tol), kind: kind === 'blind' ? 'through' : kind, depth: null, thread, tilt: 0 };
+  if (p.tilt !== undefined) {
+    h.tilt = pos(p.tilt, `${ww} の tilt`);
+    if (h.tilt > 60) fail(`${ww}: tilt は 60° 以下にしてください`);
+    const td = String(p.tilt_dir ?? '+x');
+    if (!TDIRS[td]) fail(`${ww}: tilt_dir は +x / -x / +y / -y のいずれかです`);
+    h.tdir = TDIRS[td];
+    if (h.kind !== 'through' || p.depth !== undefined || thread) fail(`${ww}: 斜め穴は貫通の単純な穴だけに指定できます (座ぐり・皿穴・止まり穴・ねじとは併用不可)`);
+  }
+  if (p.depth !== undefined) {
+    h.depth = pos(p.depth, `${ww} の depth`);
+    if (h.depth >= T - 1e-9) fail(`${ww}: depth が板厚 (${nf(T)}) 以上です。貫通穴にする場合は depth を省略してください`);
+  } else if (kind === 'blind') fail(`${ww}: 止まり穴(type: blind)には depth が必要です`);
+  if (h.kind === 'counterbore') {
+    h.cbD = pos(p.cbore_d, `${ww} の cbore_d`); h.cbDepth = pos(p.cbore_depth, `${ww} の cbore_depth`);
+    if (h.cbD <= d) fail(`${ww}: cbore_d は穴径 φ${nf(d)} より大きくしてください`);
+    if (h.cbDepth >= T - 1e-9 || (h.depth != null && h.cbDepth >= h.depth - 1e-9)) fail(`${ww}: cbore_depth は板厚${h.depth != null ? '・depth' : ''}未満にしてください`);
+  } else if (h.kind === 'countersink') {
+    h.cskD = pos(p.csk_d, `${ww} の csk_d`); h.cskAngle = pos(p.csk_angle, `${ww} の csk_angle`, 90);
+    if (h.cskD <= d) fail(`${ww}: csk_d は穴径 φ${nf(d)} より大きくしてください`);
+    if (h.cskAngle <= 10 || h.cskAngle >= 170) fail(`${ww}: csk_angle は 10 超 170 未満にしてください`);
+    if (cskDepth(h) >= T - 1e-9 || (h.depth != null && cskDepth(h) >= h.depth - 1e-9)) fail(`${ww}: 皿穴の深さ (${nf(cskDepth(h))}) が板厚${h.depth != null ? '・depth' : ''}を超えます`);
+  }
+  if (thread && thread.depth != null && thread.depth > (h.depth != null ? h.depth : T) + 1e-9) fail(`${ww}: thread_depth は穴の深さ ${nf(h.depth != null ? h.depth : T)} 以下にしてください`);
+  return h;
+}
+
 function parseParts(items, label) {
   const boxes = new Map(), cyls = [], holeDefs = [], slotDefs = [];
   items.forEach((it, i) => {
@@ -159,42 +200,7 @@ function parseParts(items, label) {
     const box = boxes.get(target);
     if (!box) fail(`${ww}: target「${target}」という box がありません`);
     const T = box.size[2];
-    let thread = null;
-    if (p.thread !== undefined) {
-      const nm = String(p.thread).toUpperCase(), key = nm.replace('.', '_');
-      if (!THREADS[key]) fail(`${ww}: thread は ${Object.keys(THREADS).map((k) => k.replace('_', '.')).join(' / ')} のいずれかです`);
-      thread = { name: nm, D: parseFloat(nm.slice(1)), pitch: THREADS[key][0], drill: THREADS[key][1], depth: p.thread_depth === undefined ? null : pos(p.thread_depth, `${ww} の thread_depth`) };
-    }
-    const d = thread && p.diameter === undefined ? thread.drill : pos(p.diameter, `${ww} の diameter`);
-    const at = vec(p.at, 2, `${ww} の at`);
-    const types = ['through', 'blind', 'counterbore', 'countersink'];
-    let kind = p.type === undefined ? null : String(p.type);
-    if (kind !== null && !types.includes(kind)) fail(`${ww}: type は ${types.join(' / ')} のいずれかです`);
-    if (!kind) kind = p.cbore_d !== undefined ? 'counterbore' : p.csk_d !== undefined ? 'countersink' : 'through';
-    const h = { d, at, fit: sstr(p.fit), tol: sstr(p.tol), kind: kind === 'blind' ? 'through' : kind, depth: null, thread, tilt: 0 };
-    if (p.tilt !== undefined) {
-      h.tilt = pos(p.tilt, `${ww} の tilt`);
-      if (h.tilt > 60) fail(`${ww}: tilt は 60° 以下にしてください`);
-      const td = String(p.tilt_dir ?? '+x');
-      if (!TDIRS[td]) fail(`${ww}: tilt_dir は +x / -x / +y / -y のいずれかです`);
-      h.tdir = TDIRS[td];
-      if (h.kind !== 'through' || p.depth !== undefined || thread) fail(`${ww}: 斜め穴は貫通の単純な穴だけに指定できます (座ぐり・皿穴・止まり穴・ねじとは併用不可)`);
-    }
-    if (p.depth !== undefined) {
-      h.depth = pos(p.depth, `${ww} の depth`);
-      if (h.depth >= T - 1e-9) fail(`${ww}: depth が板厚 (${nf(T)}) 以上です。貫通穴にする場合は depth を省略してください`);
-    } else if (kind === 'blind') fail(`${ww}: 止まり穴(type: blind)には depth が必要です`);
-    if (h.kind === 'counterbore') {
-      h.cbD = pos(p.cbore_d, `${ww} の cbore_d`); h.cbDepth = pos(p.cbore_depth, `${ww} の cbore_depth`);
-      if (h.cbD <= d) fail(`${ww}: cbore_d は穴径 φ${nf(d)} より大きくしてください`);
-      if (h.cbDepth >= T - 1e-9 || (h.depth != null && h.cbDepth >= h.depth - 1e-9)) fail(`${ww}: cbore_depth は板厚${h.depth != null ? '・depth' : ''}未満にしてください`);
-    } else if (h.kind === 'countersink') {
-      h.cskD = pos(p.csk_d, `${ww} の csk_d`); h.cskAngle = pos(p.csk_angle, `${ww} の csk_angle`, 90);
-      if (h.cskD <= d) fail(`${ww}: csk_d は穴径 φ${nf(d)} より大きくしてください`);
-      if (h.cskAngle <= 10 || h.cskAngle >= 170) fail(`${ww}: csk_angle は 10 超 170 未満にしてください`);
-      if (cskDepth(h) >= T - 1e-9 || (h.depth != null && cskDepth(h) >= h.depth - 1e-9)) fail(`${ww}: 皿穴の深さ (${nf(cskDepth(h))}) が板厚${h.depth != null ? '・depth' : ''}を超えます`);
-    }
-    if (thread && thread.depth != null && thread.depth > (h.depth != null ? h.depth : T) + 1e-9) fail(`${ww}: thread_depth は穴の深さ ${nf(h.depth != null ? h.depth : T)} 以下にしてください`);
+    const h = parseHoleBase(p, ww, T), d = h.d, at = h.at, thread = h.thread;
     const r = holeRim(h), m = box.ct || 0;
     let bx0 = at[0] - r, bx1 = at[0] + r, by0 = at[1] - r, by1 = at[1] + r;
     if (h.tilt) { // 斜め穴は下面の楕円も範囲内にあること
@@ -242,6 +248,7 @@ function parseAssembly(spec) {
   Object.keys(comps).forEach((key, i) => {
     const c = comps[key];
     if (!isObj(c)) fail(`components の「${key}」は {title, material, parts} の形式で書いてください`);
+    if (c.parts === undefined && c.features !== undefined) featuresNotConnected(c.features, `components.${key}.features`);
     if (!Array.isArray(c.parts)) fail(`components の「${key}」に parts: の一覧が必要です`);
     defs.set(key, { key, n: i + 1, title: sstr(c.title) || key, material: sstr(c.material), drawing_no: sstr(c.drawing_no), mech: parseParts(c.parts, `components.${key}.parts`) });
   });
@@ -288,7 +295,13 @@ function parseAssembly(spec) {
   });
   return { boxes, cyls, assembly: { defs: [...defs.values()], insts } };
 }
+// features: は、書き方を確かめたあと、今は形・図面につなげていないことを知らせる (5-3 で接続する)
+function featuresNotConnected(items, label) {
+  const n = parseFeatures(items, label).length;
+  fail(`${label} (${n} 件) の書き方を確認しました。 features の 3D 表示・図面への接続は、次の段階で対応します。 今は parts: をお使いください`);
+}
 function parseMech(spec) {
+  if (spec.features !== undefined && spec.parts === undefined && spec.components === undefined) featuresNotConnected(spec.features, 'features');
   if (spec.components !== undefined || spec.assembly !== undefined) return parseAssembly(spec);
   return parseParts(list(spec, 'parts', true), 'parts');
 }

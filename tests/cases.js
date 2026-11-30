@@ -75,4 +75,11 @@ const fusion = {
   'asm': { btn: '#load-asm', parts: 3, solids: 3 },
   'feat': { btn: '#load-feat', parts: 1, solids: 1 },
 };
-module.exports = { cases, samples, interference, fusion, head, boltAsm };
+// 凍結 (freeze.js): 既存 YAML の出力を保存し、以後の変更で変わらないことを確かめるケース。 形状ケース + サンプル + 組立 + 積み重ね
+const frozen = {
+  ...Object.fromEntries(Object.entries(cases).map(([k, yaml]) => [k, { yaml }])),
+  ...Object.fromEntries(Object.entries(samples).map(([k, btn]) => [k, { btn }])),
+  'asm-bolt': { yaml: interference['bolt-hit'].yaml },
+  'stack': { yaml: cases.cr.replace('  - box: {name: p, size: [100, 50, 10], corner_radius: 8}\n', '  - box: {name: p, size: [100, 50, 10]}\n  - box: {name: q, size: [40, 30, 20], at: [20, 10, 10]}\n  - cylinder: {name: c, diameter: 12, height: 8, at: [80, 25, 10]}\n') },
+};
+module.exports = { cases, samples, interference, fusion, frozen, head, boltAsm };
