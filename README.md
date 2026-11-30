@@ -8,7 +8,7 @@
 `build.py` が、同じソースと同じ計算エンジンから、配布物を 2 通り作ります(`dist/`、`dist-offline/` は Git 管理外)。
 
 ```bash
-npm ci                # js-yaml / three / @jscad/modeling / replicad / replicad-opencascadejs / playwright を取得
+npm ci                # js-yaml / three / replicad / replicad-opencascadejs / playwright を取得
 python3 build.py
 ```
 
@@ -33,7 +33,7 @@ WASM は外部 CDN を使わず、必ず同梱します(Web 版は `kernel/` を
 - 融合に失敗したときは、STEP を作れない理由(部品名つき)を表示し、STL は旧方式で出力します。納品 zip は、版の確定の前に止まります。
 干渉チェック(部品どうしの共通部分の体積)も計算エンジンで求めます。読み込み中・計算中は工程 3 に「確認中」と出し、確認できるまで(計算エンジンが使えないときも)承認できません。
 
-出力ボタン・納品 zip は、計算エンジンが読み込み中なら待ちます。計算エンジンが使えないとき(Web 版を `file://` で開いた場合など)は、STEP は作れずエラーを表示し、STL は旧実装(JSCAD のメッシュ。建築の STL と共通)で出力します。納品 zip は、3D モデルを作れないときは、版の確定(改訂履歴への記録)をする前に止まります。
+出力ボタン・納品 zip は、計算エンジンが読み込み中なら待ちます。計算エンジンが使えないとき(Web 版を `file://` で開いた場合など)は、STEP・STL (機械部品)は作れずエラーを表示します(旧実装の STL は 5-5 で削除しました。建築の STL は 3D 表示のメッシュから作ります)。納品 zip は、3D モデルを作れないときは、版の確定(改訂履歴への記録)をする前に止まります。
 
 起動用 JavaScript への補正は `patches/` に差分で残しています(WASM 本体は改変しません)。詳しくは `patches/README.md`。
 

@@ -336,6 +336,22 @@ function featureParts(mech) {
   return [{ key: null, features: parseFeatures(expandMech(mech).filter((x) => !x.comment), 'features'), placements: null }];
 }
 
+/* ---- parts: の入力を、features の部品にして、計算エンジンの経路に乗せる (5-5) ----
+   形 (3D 表示・STEP・干渉・断面・三面図) は、parts: を features に展開した形から、計算エンジンが作る。
+   図面の寸法・中心線・引出し線は、今の parts: の記述 (legacy) をそのまま使う (test29 で、features に書き換えても同じ図面になることを確かめている)。
+   legacy: parseMech(spec) の結果 (parts: / components + parts:)。 戻り値は parseFeatureMech の仲間 (ann に legacy をそのまま入れる) */
+function featuresFromLegacy(spec, legacy) {
+  const s2 = { ...spec }, items = (m) => expandMech(m).filter((x) => !x.comment);
+  if (legacy.assembly) {
+    s2.components = {};
+    legacy.assembly.defs.forEach((d) => { const c = { ...spec.components[d.key] }; delete c.parts; c.features = items(d.mech); s2.components[d.key] = c; });
+  } else { delete s2.parts; s2.features = items(legacy); }
+  const m = parseFeatureMech(s2);
+  const defMechs = legacy.assembly ? legacy.assembly.defs.map((d) => d.mech) : [legacy];
+  m.ann = { complete: true, unmapped: [], extraDims: defMechs.map(() => []), mech: legacy, defMechs };
+  return m;
+}
+
 /* ---- features: で書かれた入力 (単品: features: / 組立: components.<部品>.features:) を、部品の一覧にする ----
    戻り値は parseMech の結果の仲間: { features: true, boxes: [], cyls: [], featParts, featInfo, featState, assembly }
    featParts: 計算エンジンへ渡す [{ key, features (正規化済み), placements ([{id, rotate, at}] 組立の配置。単品は null) }] */

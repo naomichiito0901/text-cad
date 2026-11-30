@@ -359,130 +359,18 @@ function build2dMech(spec) {
   return { kind: '2d', prims, note: '上面図 (XY平面)' };
 }
 
-/* ---- 3D: 単純な形状は押し出し、座ぐり・面取り・角Rなどは CSG (JSCAD) で作る ---- */
-const SEG = 64;
-function geom3ToBuffer(g) {
-  const pos = [], polys = [];
-  jscadModeling.geometries.geom3.toPolygons(g).forEach((poly) => {
-    const v = poly.vertices;
-    polys.push(v.map((q) => [q[0], q[1], q[2]]));
-    for (let i = 1; i < v.length - 1; i++) pos.push(...v[0], ...v[i], ...v[i + 1]);
-  });
-  const geo = new THREE.BufferGeometry();
-  geo.userData.polys = polys;
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.computeVertexNormals();
-  return geo;
-}
-const needsCSG = (b) => b.cr || b.ct || b.cb || b.slots.length || b.holes.some((h) => h.kind !== 'through' || h.depth != null || h.tilt);
-function csgBox(b) {
-  const { cuboid, cylinder, cylinderElliptic, roundedRectangle } = jscadModeling.primitives;
-  const { subtract } = jscadModeling.booleans, { extrudeLinear } = jscadModeling.extrusions, { hull } = jscadModeling.hulls, { translate } = jscadModeling.transforms;
-  const [sx, sy, sz] = b.size, z0 = b.at[2], z1 = z0 + sz, cx = b.at[0] + sx / 2, cy = b.at[1] + sy / 2;
-  let body;
-  if (b.cr) body = translate([0, 0, z0], extrudeLinear({ height: sz }, roundedRectangle({ size: [sx, sy], roundRadius: b.cr, segments: SEG, center: [cx, cy] })));
-  else if (b.ct || b.cb) {
-    const hm = sz - b.ct - b.cb, parts = [cuboid({ size: [sx, sy, hm], center: [cx, cy, z0 + b.cb + hm / 2] })];
-    if (b.ct) parts.push(cuboid({ size: [sx - 2 * b.ct, sy - 2 * b.ct, 0.001], center: [cx, cy, z1 - 0.0005] }));
-    if (b.cb) parts.push(cuboid({ size: [sx - 2 * b.cb, sy - 2 * b.cb, 0.001], center: [cx, cy, z0 + 0.0005] }));
-    body = hull(...parts);
-  } else body = cuboid({ size: [sx, sy, sz], center: [cx, cy, z0 + sz / 2] });
-  const cuts = [];
-  const { rotateY, rotateZ, translate: tr } = jscadModeling.transforms;
-  b.slots.forEach((sl) => {
-    const [a, c2] = slotSeg({ ...sl, cx: b.at[0] + sl.cx, cy: b.at[1] + sl.cy }), r = sl.w / 2, zm = (z0 + z1) / 2, H = sz + 2;
-    const mid = [(a[0] + c2[0]) / 2, (a[1] + c2[1]) / 2], D = sl.len - sl.w;
-    cuts.push(cuboid({ size: sl.dir === 'x' ? [D, sl.w, H] : [sl.w, D, H], center: [mid[0], mid[1], zm] }));
-    [a, c2].forEach((q) => cuts.push(cylinder({ radius: r, height: H, center: [q[0], q[1], zm], segments: SEG })));
-  });
-  b.holes.forEach((h) => {
-    const hx = b.at[0] + h.at[0], hy = b.at[1] + h.at[1], rh = h.d / 2;
-    if (h.tilt) { // 斜め穴: 傾けた円柱で貫通
-      const th = h.tilt * Math.PI / 180, zm = (z0 + z1) / 2, L = (sz + 2 * rh + 4) / Math.cos(th), sh = (z1 - zm) * Math.tan(th);
-      let cyl = cylinder({ radius: rh, height: L, center: [0, 0, 0], segments: SEG });
-      cyl = rotateZ(Math.atan2(h.tdir[1], h.tdir[0]), rotateY(-th, cyl));
-      cuts.push(tr([hx + h.tdir[0] * sh, hy + h.tdir[1] * sh, zm], cyl));
-      return;
-    }
-    const { pts, through } = holeSteps(h, z1, z0);
-    const zb = through ? z0 - 1 : pts[pts.length - 1].z;
-    cuts.push(cylinder({ radius: rh, height: z1 + 1 - zb, center: [hx, hy, (z1 + 1 + zb) / 2], segments: SEG }));
-    if (h.kind === 'counterbore') cuts.push(cylinder({ radius: h.cbD / 2, height: h.cbDepth + 1, center: [hx, hy, (z1 + 1 + z1 - h.cbDepth) / 2], segments: SEG }));
-    if (h.kind === 'countersink') {
-      const k = Math.tan(h.cskAngle * Math.PI / 360), dk = cskDepth(h), re = rh + (dk + 1) * k;
-      cuts.push(cylinderElliptic({ height: dk + 1, center: [hx, hy, (z1 - dk + z1 + 1) / 2], startRadius: [rh, rh], endRadius: [re, re], segments: SEG }));
-    }
-  });
-  return cuts.length ? subtract(body, ...cuts) : body;
-}
-// 円柱の半径の減り (端面の面取り・フィレットによる)。c は z0,z1,ct,cb,ft,fb を持つ
-function cylInset(c, z) {
-  if (c.ct && z > c.z1 - c.ct) return z - (c.z1 - c.ct);
-  if (c.cb && z < c.z0 + c.cb) return c.z0 + c.cb - z;
-  if (c.ft && z > c.z1 - c.ft) { const d = z - (c.z1 - c.ft); return c.ft - Math.sqrt(Math.max(c.ft * c.ft - d * d, 0)); }
-  if (c.fb && z < c.z0 + c.fb) { const d = c.z0 + c.fb - z; return c.fb - Math.sqrt(Math.max(c.fb * c.fb - d * d, 0)); }
-  return 0;
-}
-function csgCylRevolve(c) {
-  const { geom2 } = jscadModeling.geometries, { extrudeRotate } = jscadModeling.extrusions, { translate } = jscadModeling.transforms;
-  const r = c.d / 2, z0 = c.at[2], z1 = z0 + c.h, N = 16, pts = [[0, z0]];
-  if (c.fb) for (let i = 0; i <= N; i++) { const a = -Math.PI / 2 + (Math.PI / 2) * i / N; pts.push([r - c.fb + c.fb * Math.cos(a), z0 + c.fb + c.fb * Math.sin(a)]); }
-  else if (c.cb) pts.push([r - c.cb, z0], [r, z0 + c.cb]); else pts.push([r, z0]);
-  if (c.ft) for (let i = 0; i <= N; i++) { const a = (Math.PI / 2) * i / N; pts.push([r - c.ft + c.ft * Math.cos(a), z1 - c.ft + c.ft * Math.sin(a)]); }
-  else if (c.ct) pts.push([r, z1 - c.ct], [r - c.ct, z1]); else pts.push([r, z1]);
-  pts.push([0, z1]);
-  return translate([c.at[0], c.at[1], 0], extrudeRotate({ segments: SEG }, geom2.fromPoints(pts)));
-}
-function csgCyl(c) {
-  if (c.ft || c.fb) return csgCylRevolve(c);
-  const { cylinder } = jscadModeling.primitives, { hull } = jscadModeling.hulls;
-  const r = c.d / 2, z0 = c.at[2], z1 = z0 + c.h, hm = c.h - c.ct - c.cb;
-  const parts = [cylinder({ radius: r, height: hm, center: [c.at[0], c.at[1], z0 + c.cb + hm / 2], segments: SEG })];
-  if (c.ct) parts.push(cylinder({ radius: r - c.ct, height: 0.001, center: [c.at[0], c.at[1], z1 - 0.0005], segments: SEG }));
-  if (c.cb) parts.push(cylinder({ radius: r - c.cb, height: 0.001, center: [c.at[0], c.at[1], z0 + 0.0005], segments: SEG }));
-  return hull(...parts);
-}
-
+/* ---- 3D 表示 (機械部品): 形は計算エンジン (OpenCascade) が作ったメッシュ。 parts: の入力は、features に展開した形から作る (5-5)。
+   まだ求まっていなければ空 (求まったら描き直す) ---- */
 function build3dMech(spec) {
-  const m = parseMech(spec), meshes = [];
-  if (m.features) { // features の部品: 計算エンジンが作ったメッシュ (まだ求まっていなければ空。 求まったら描き直す)
-    ((m.featInfo && m.featInfo.meshes) || []).forEach((q) => {
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(q.vertices, 3));
-      geo.setAttribute('normal', new THREE.Float32BufferAttribute(q.normals, 3));
-      geo.setIndex(q.triangles);
-      meshes.push({ geo, color: 0x9fb0c3, name: q.name, csg: false });
-    });
-    return { kind: '3d', meshes };
-  }
-  m.boxes.forEach((b) => {
-    let geo, csg = false;
-    if (needsCSG(b)) { geo = geom3ToBuffer(csgBox(b)); csg = true; }
-    else if (b.holes.length) {
-      const s = new THREE.Shape();
-      s.moveTo(0, 0); s.lineTo(b.size[0], 0); s.lineTo(b.size[0], b.size[1]); s.lineTo(0, b.size[1]); s.lineTo(0, 0);
-      b.holes.forEach((h) => {
-        const p = new THREE.Path();
-        p.absarc(h.at[0], h.at[1], h.d / 2, 0, Math.PI * 2, true);
-        s.holes.push(p);
-      });
-      geo = new THREE.ExtrudeGeometry(s, { depth: b.size[2], bevelEnabled: false, curveSegments: 48 });
-      geo.translate(b.at[0], b.at[1], b.at[2]);
-    } else {
-      geo = new THREE.BoxGeometry(b.size[0], b.size[1], b.size[2]);
-      geo.translate(b.at[0] + b.size[0] / 2, b.at[1] + b.size[1] / 2, b.at[2] + b.size[2] / 2);
-    }
-    meshes.push({ geo, color: 0x9fb0c3, name: b.name, csg });
-  });
-  m.cyls.forEach((c) => {
-    let geo, csg = false;
-    if (c.ct || c.cb || c.ft || c.fb) { geo = geom3ToBuffer(csgCyl(c)); csg = true; }
-    else {
-      geo = new THREE.CylinderGeometry(c.d / 2, c.d / 2, c.h, 64);
-      geo.rotateX(Math.PI / 2);
-      geo.translate(c.at[0], c.at[1], c.at[2] + c.h / 2);
-    }
-    meshes.push({ geo, color: 0x7d93ab, name: c.name, csg });
+  let m = parseMech(spec);
+  if (!m.features) m = featuresFromLegacy(spec, m);
+  const meshes = [];
+  ((m.featInfo && m.featInfo.meshes) || []).forEach((q) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(q.vertices, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(q.normals, 3));
+    geo.setIndex(q.triangles);
+    meshes.push({ geo, color: 0x9fb0c3, name: q.name, csg: false });
   });
   return { kind: '3d', meshes };
 }

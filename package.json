@@ -9,7 +9,6 @@
     "test": "bash tests/run_all.sh"
   },
   "dependencies": {
-    "@jscad/modeling": "2.12.3",
     "js-yaml": "4.1.0",
     "replicad": "1.2.1",
     "replicad-opencascadejs": "1.2.1",
