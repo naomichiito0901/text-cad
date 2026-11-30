@@ -37,7 +37,7 @@ WASM は外部 CDN を使わず、必ず同梱します(Web 版は `kernel/` を
 
 起動用 JavaScript への補正は `patches/` に差分で残しています(WASM 本体は改変しません)。詳しくは `patches/README.md`。
 
-## features 形式の YAML (機械部品。5-1: 書き方の確認と形の生成まで)
+## features 形式の YAML (機械部品。5-1・5-2: 書き方の確認・面と辺の選び方・形の生成まで)
 
 `parts:`(箱・円柱・穴・長穴)に加えて、スケッチ → 押し出し → 切り取り・穴・フィレット・面取り、の順に書く **features** の書き方を用意しています。
 **今は、書き方の確認・形の生成(計算エンジン)・既存の `parts:` との同値性の確認までです。** 図面・3D 表示・STEP などへの接続は、次の段階で行います(それまで `features:` だけを書くと、書き方を確認したうえで、まだつなげていないことを知らせます)。
@@ -57,7 +57,7 @@ features:                       # parts: の代わりに書く。 組立では c
 | `sketch` | `id`(必須)、`plane`(XY / XZ / YZ。既定 XY)、`at`(平面の位置。数値、または面の指定。既定 0)、`origin`([x, y]。既定 [0, 0])、図形を 1 つ: `rect: [幅, 奥行]`(角が `origin`。`corner_radius` を併記可)、`circle: 直径`(中心が `origin`)、`slot: {width, length, dir}`(中心が `origin`)、`polyline: [[x, y], ...]`(閉じた図形)、`polygon: {sides, diameter}` |
 | `extrude` | `sketch`(id、またはその場で書く)、`depth`、`direction`(up / down / both。既定 up)、`mode`(add / cut。既定 add)、`body`(merge = 今のボディにつなげる(既定) / new = 別のボディにする。ボディは部品の最後に融合します)、`id` |
 | `cut` | `extrude` の `mode: cut`。`through: true` で貫通。`target`(切るボディの id、または all。既定は今のボディ) |
-| `hole` | 今の `hole:` と同じ項目(`diameter` / `thread` / `depth` / `cbore_d` / `csk_d` / `tilt` / `fit` / `tol` など)。`on`(穴をあける面。上向きの面)、`at`(部品の座標の [x, y]) |
+| `hole` | 今の `hole:` と同じ項目(`diameter` / `thread` / `depth` / `cbore_d` / `csk_d` / `tilt` / `fit` / `tol` など)。`on`(穴をあける面。6 つの向きのどの面にもあけられる。斜め穴 `tilt` は上向きの面だけ)、`at`(面の上の位置。面に垂直な軸以外の 2 軸を x → y → z の順に並べた [a, b]、部品の座標。上の面なら [x, y]、手前・奥の面なら [x, z]、左・右の面なら [y, z]) |
 | `fillet` / `chamfer` | `edges`(辺の選び方)、`radius` / `distance`、`body`(省略時は、`edges` の面があるボディ、なければ今のボディ) |
 
 `revolve`(回転体)・`pattern`(配列)は、まだ使えません。
@@ -73,8 +73,36 @@ features:                       # parts: の代わりに書く。 組立では c
 | `top` | 上 | +z | 上面図 |
 | `bottom` | 下 | -z | (上面図の反対側) |
 
-エラーの表示には、英語の名前を使います。 `body.top` のように `id.名前` と書くと、その押し出しが作った面を指します。 `{normal: +z, z: 12}` のように、向きと高さで指定することもできます。
-**辺の選び方**(`edges`): `{parallel: z}`(z 方向の辺)、`{of: top}`(その面の外周の辺)、`type: line | circle`、`radius: 5`、`expect: 4`(本数が違えばエラー)を組み合わせます。
+エラーの表示には、英語の名前を使います。
+
+**面の指定**(`on` / `at` / `edges.of`)
+
+| 書き方 | 意味 |
+|---|---|
+| `top` | 今のボディの、いちばん上 (+z 向き) の面。 `bottom` / `front` / `back` / `left` / `right` も同じ(日本語の別名可) |
+| `body.top` | 押し出し `body` が作った形の上の面 (形が変わっても、面の位置で探し直します) |
+| `body.side.a` | 多角形 (polyline) の、名前 `a` の辺の側面。 点を `{p: [x, y], name: a}` と書くと、その点から次の点への辺に名前が付きます (英数字と `_`) |
+| `{normal: +z, z: 12}` | 向きと高さ。 `z` を省くと、その向きの面すべて |
+| `{face: top, which: 2}` / `{normal: +z, which: 2}` | 同じ向きの面が複数の高さにあるとき、外側から数えて 2 番目の高さの面 |
+
+**辺の選び方**(`edges`)は、次の条件を組み合わせます(すべてに当てはまる辺を選びます)。
+
+| 条件 | 意味 |
+|---|---|
+| `of: top` / `of: [top, bottom]` | その面(の平面)の上にある辺。 面の指定は上の表 |
+| `parallel: z` | z 方向の直線の辺 (x・y も可) |
+| `type: line` / `type: circle` | 直線 / 円 |
+| `radius: 5` | 半径 5 の円の辺 |
+| `except: {...}` | その条件に当てはまる辺を除く (`of` / `parallel` / `type` / `radius` が使える) |
+| `expect: 4` | 選ばれる本数。違えばエラー |
+
+**選べなかったとき・決められないとき**は、エラーに候補を示します(例):
+```
+features の 3 番目 (hole): 面「{normal: +z, z: 99}」が見つかりません。 今のボディにある平らな面: top (z=40) / bottom (z=0) / front (y=0) / back (y=30) / left (x=0) / right (x=20)
+features の 3 番目 (hole): 面「{normal: +z}」が複数の高さにあります: 1. z=20 (面積 400) / 2. z=10 (面積 1200)。 {face: {normal: +z}, which: 1} (外側から数えた番号) か、{normal: +z, z: 高さ} で 1 つに決めてください
+features の 3 番目 (chamfer): edges で選ばれた辺が 0 本でした。 条件ごとの本数 (ボディの辺 12 本 → of: top: 4 本 → type: circle: 0 本) / その面の辺だけでは 4 本 (直線 4 / 円 0)
+features の 3 番目 (chamfer): edges で選ばれた辺が 4 本です (expect: 6)。 選ばれた辺: 直線 4 / 円 0。 条件ごとの本数 (…)
+```
 
 **押し出しの向き**: XY 平面は +z へ、XZ 平面は +y へ(スケッチの縦が z)、YZ 平面は +x へ(スケッチの縦が z)押し出します。
 
@@ -184,6 +212,7 @@ done
 | test24.js | 三面図の線 (隠れ線処理): 手計算できる形状 (穴・座ぐり・円柱・手前の箱に隠れる線・組立) の実線・破線の長さと円の半径を理論値と照合、図面・DXF の破線の層、計算エンジンなしの案内と検図 E06 での停止、引出し線どうしが交差しないこと |
 | freeze.js | 既存 YAML の出力の凍結: 24 ケースの、計算エンジンの出力と全図面の DXF・SVG が、保存した内容と同じこと(今日の日付は除く) |
 | test26.js | features: 今の `parts:` を features に展開した形が、今の形と同じこと(体積・表面積・面の数・立体の数・外形・形の差の体積。24 ケース + 組立の回転・移動)。負の確認、6 つの面の名前(英語・日本語)の向き、XZ / YZ 平面の押し出しの向き、L 字・フィレットの理論値、書き方の誤りのエラー表示、工程 1 の展開結果の表示とコピー |
+| test27.js | features の面と辺の選び方: 6 つの向きの面への穴 (止まり・貫通・座ぐり)、複数の高さにある面 (which・{normal, z})、辺の except・of の複数・expect、多角形の辺の名前 (側面)、選べなかったときのエラー表示 (候補つき)、寸法を 5 通りに変えても同じ指定で体積が理論値と一致 |
 | validate8.py | test26 の features の形の STEP を OpenCascade で読み直し、立体の数・体積・表面積が今の経路と一致し、理論式(validate6 と同じ)とも一致することを確認 |
 | validate7.py | test22 の STEP を OpenCascade で読み直し、立体の数、融合の前後の体積、表面積を理論式と照合 |
 | validate4.py | 納品 zip 内の DXF (audit)・STEP (有効性・体積)・IFC (要素数)・LICENSES.txt の同梱を検査 |
