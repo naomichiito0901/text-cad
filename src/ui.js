@@ -311,7 +311,7 @@ function buildMechWF(spec, scene) {
       note: '※ 干渉は形状の重なり(体積)で判定します。面が接しているだけの場合は干渉になりません。動作確認・CAE 解析は対象外です。',
       items: [
         ...(interference.state === 'pending' ? [{ sev: 'wait', text: '計算エンジンで確認中です (読み込み中は、完了までお待ちください)' }] : []),
-        ...(interference.state === 'unavailable' ? [{ sev: 'error', text: '計算エンジンが使えないため、干渉を確認できません。 ページを読み込み直してください' }] : []),
+        ...(interference.state === 'unavailable' ? [{ sev: 'error', text: `計算エンジンが使えないため、干渉を確認できません。 ${Kernel.guide()}` }] : []),
         ...interference.hits.map((h) => ({ sev: 'error', text: `${h.a} × ${h.b} (重なり ${fmtVol(h.volume)} mm³ / 厚み ${fmt(h.dz)} mm)` })),
         ...(interference.floating.length ? [{ sev: 'warn', text: `他の部品と接していない: ${interference.floating.join('、')}` }] : []),
       ],
@@ -632,7 +632,7 @@ function printSheet(d) {
 // 三面図・断面図の線が計算中・作れないときは、不完全な図面を出力しない
 function notReady(d) {
   if (!d || !d.state || d.state === 'done') return false;
-  setError(d.state === 'pending' ? '三面図・断面図の線を計算中です。 少し待ってから、もう一度押してください' : '計算エンジンが使えないため、この図面は出力できません (ページを読み込み直してください)');
+  setError(d.state === 'pending' ? '三面図・断面図の線を計算中です。 少し待ってから、もう一度押してください' : `計算エンジンが使えないため、この図面は出力できません。 ${Kernel.guide()}`);
   return true;
 }
 const inFlow = () => !!wf && WF_DOMAINS.has(curDomain);

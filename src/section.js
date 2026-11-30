@@ -56,7 +56,7 @@ function buildSectionDrawing(S, proj, revRows, sec, asm, data) {
   const E = archEmit(prims), auto = proj.dimensions === 'auto';
   if (data.state !== 'done') {
     const L = sec.label, pj = { ...proj, title: `${proj.title} 断面図 ${L}-${L}`, drawing_no: `${proj.drawing_no}-S${L}` };
-    E.T(data.state === 'pending' ? '断面を計算中です (計算エンジンの読み込みが終わるまでお待ちください)' : '計算エンジンが使えないため、断面図を作れません (ページを読み込み直してください)', (fl + fr) / 2, (fb + ft) / 2, 5, { anchor: 'middle' });
+    E.T(data.state === 'pending' ? '断面を計算中です (計算エンジンの読み込みが終わるまでお待ちください)' : '計算エンジンが使えないため、断面図を作れません (公開サイトまたはオフライン版で開いてください)', (fl + fr) / 2, (fb + ft) / 2, 5, { anchor: 'middle' });
     sheetDecor(prims, { proj: pj, revRows, scaleStr: scaleText(1), asm, labels: { material: '材質', kind: ['図の種類', '断面図'] } });
     return { prims, scale: 1, fits: true, need: [], have: [], paper: proj.paper, roughness: [], bbox: { W: 0, D: 0, H: 0 }, title: pj.title, drawing_no: pj.drawing_no, state: data.state };
   }
