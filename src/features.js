@@ -1,0 +1,243 @@
+/* =====================================================================
+ * features 形式の YAML (機械部品): スケッチ → 押し出し → 切り取り・穴・フィレット・面取り
+ *   features:                       # parts: の代わりに書く (組立では components.<部品>.features:)
+ *     - sketch: {id: base, plane: XY, at: 0, origin: [0, 0], rect: [80, 50]}
+ *     - extrude: {id: body, sketch: base, depth: 12}
+ *     - hole: {on: body.top, at: [15, 15], diameter: 6.6}
+ *     - fillet: {edges: {parallel: z}, radius: 5}
+ * ここでは、書き方を読んで確かめ (parseFeatures)、既存の parts: を features に展開する (expandMech)。
+ * 形の生成は計算エンジン (kernel-worker.js の buildFeatures) が行う。
+ * ===================================================================== */
+
+/* 面の名前。 向きは、第三角法の図面で、その面が見える向きに合わせる:
+   front = 正面図で見える面 (-y を向く) / back = 反対 (+y) / right = 右側面図で見える面 (+x) / left = 反対 (-x) / top = 上面図で見える面 (+z) / bottom = 反対 (-z) */
+const FACE_NAMES = { top: [0, 0, 1], bottom: [0, 0, -1], front: [0, -1, 0], back: [0, 1, 0], left: [-1, 0, 0], right: [1, 0, 0] };
+const FACE_ALIAS_JA = { 上: 'top', 下: 'bottom', 手前: 'front', 奥: 'back', 左: 'left', 右: 'right' };
+const FACE_HELP = 'top / bottom / front / back / left / right (日本語の別名: 上 / 下 / 手前 / 奥 / 左 / 右)';
+const FEATURE_KINDS = ['sketch', 'extrude', 'cut', 'hole', 'fillet', 'chamfer'];
+const FEATURE_LATER = ['revolve', 'pattern'];
+const AXES = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+
+function faceName(nm, ww) {
+  const n = FACE_NAMES[nm] ? nm : FACE_ALIAS_JA[nm];
+  if (!n) fail(`${ww}: 面の名前「${nm}」は ${FACE_HELP} のいずれかです`);
+  return n;
+}
+/* 面の指定を読む: 'top' / 'body.top' / {normal: '+z', z: 12} → { id, name, normal, at } */
+function parseFaceRef(v, ww, ids) {
+  if (typeof v === 'string') {
+    const s = v.trim(), k = s.lastIndexOf('.');
+    const id = k > 0 ? s.slice(0, k) : null, name = faceName(k > 0 ? s.slice(k + 1) : s, ww);
+    if (id !== null && !ids.has(id)) fail(`${ww}: 面「${s}」の id「${id}」の押し出しがありません (これまでの id: ${[...ids].join(' / ') || 'なし'})`);
+    return { id, name, normal: FACE_NAMES[name].slice(), at: null };
+  }
+  if (isObj(v)) {
+    const m = /^([+-])([xyz])$/.exec(String(v.normal ?? ''));
+    if (!m) fail(`${ww}: 面の指定 {normal: +z, z: 12} の normal は +x / -x / +y / -y / +z / -z のいずれかです`);
+    const normal = AXES[m[2]].map((c) => c * (m[1] === '-' ? -1 : 1));
+    const at = v[m[2]] === undefined ? null : num(v[m[2]], `${ww} の ${m[2]}`);
+    return { id: null, name: null, normal, at };
+  }
+  fail(`${ww}: 面は 'top' や 'body.top'、または {normal: +z, z: 12} の形式で指定してください`);
+}
+function parseEdgeSel(v, ww, ids) {
+  if (typeof v === 'string') v = { of: v };
+  if (!isObj(v)) fail(`${ww}: edges は {parallel: z} や {of: top} の形式で指定してください`);
+  const known = ['parallel', 'of', 'type', 'radius', 'expect'];
+  Object.keys(v).forEach((k) => { if (!known.includes(k)) fail(`${ww}: edges の「${k}」は使えません (${known.join(' / ')})`); });
+  if (v.parallel === undefined && v.of === undefined && v.type === undefined && v.radius === undefined) fail(`${ww}: edges には条件が必要です (parallel / of / type / radius)`);
+  const e = { parallel: null, of: null, type: null, radius: null, expect: null };
+  if (v.parallel !== undefined) { if (!AXES[v.parallel]) fail(`${ww}: parallel は x / y / z のいずれかです`); e.parallel = v.parallel; }
+  if (v.of !== undefined) e.of = parseFaceRef(v.of, `${ww} の of`, ids);
+  if (v.type !== undefined) { if (v.type !== 'line' && v.type !== 'circle') fail(`${ww}: type は line か circle です`); e.type = v.type; }
+  if (v.radius !== undefined) e.radius = pos(v.radius, `${ww} の radius`);
+  if (v.expect !== undefined) { if (!Number.isInteger(v.expect) || v.expect < 1) fail(`${ww}: expect は 1 以上の整数です`); e.expect = v.expect; }
+  return e;
+}
+/* スケッチ (平面・位置・図形 1 つ) を読む */
+function parseSketchBody(p, ww, ids) {
+  const plane = String(p.plane ?? 'XY').toUpperCase();
+  if (!['XY', 'XZ', 'YZ'].includes(plane)) fail(`${ww}: plane は XY / XZ / YZ のいずれかです`);
+  let at = 0;
+  if (typeof p.at === 'string' || isObj(p.at)) at = { ref: parseFaceRef(p.at, `${ww} の at`, ids) };
+  else at = num(p.at, `${ww} の at`, 0);
+  const origin = vec(p.origin, 2, `${ww} の origin`, [0, 0]);
+  const shapes = ['rect', 'circle', 'slot', 'polyline', 'polygon'].filter((k) => p[k] !== undefined);
+  if (shapes.length !== 1) fail(`${ww}: 図形は rect / circle / slot / polyline / polygon のうち 1 つだけ指定してください`);
+  const k = shapes[0], v = p[k];
+  let shape;
+  if (k === 'rect') {
+    const sz = vec(v, 2, `${ww} の rect`);
+    if (sz.some((x) => x <= 0)) fail(`${ww}: rect の幅・奥行きは 0 より大きくしてください`);
+    const r = p.corner_radius === undefined ? 0 : pos(p.corner_radius, `${ww} の corner_radius`);
+    if (r && r >= Math.min(sz[0], sz[1]) / 2) fail(`${ww}: corner_radius は幅・奥行きの半分 (${nf(Math.min(sz[0], sz[1]) / 2)}) 未満にしてください`);
+    shape = { k: 'rect', w: sz[0], d: sz[1], r };
+  } else if (k === 'circle') shape = { k: 'circle', d: pos(v, `${ww} の circle (直径)`) };
+  else if (k === 'slot') {
+    if (!isObj(v)) fail(`${ww}: slot は {width: 8, length: 28, dir: x} の形式で書いてください`);
+    const w = pos(v.width, `${ww} の slot.width`), len = pos(v.length, `${ww} の slot.length`), dir = String(v.dir ?? 'x');
+    if (dir !== 'x' && dir !== 'y') fail(`${ww}: slot の dir は x か y です`);
+    if (len <= w) fail(`${ww}: slot の length (全長) は width (幅) より大きくしてください`);
+    shape = { k: 'slot', w, len, dir };
+  } else if (k === 'polyline') {
+    if (!Array.isArray(v) || v.length < 3) fail(`${ww}: polyline は [[x, y], ...] の形式で、3 点以上を書いてください (最後は自動で最初につながります)`);
+    const pts = v.map((q, i) => vec(q, 2, `${ww} の polyline の ${i + 1} 点目`));
+    pts.forEach((q, i) => { const r = pts[(i + 1) % pts.length]; if (Math.hypot(q[0] - r[0], q[1] - r[1]) < 1e-9) fail(`${ww}: polyline の ${i + 1} 点目と次の点が同じ位置です`); });
+    shape = { k: 'poly', pts };
+  } else {
+    if (!isObj(v)) fail(`${ww}: polygon は {sides: 6, diameter: 20} の形式で書いてください`);
+    if (!Number.isInteger(v.sides) || v.sides < 3) fail(`${ww}: polygon の sides は 3 以上の整数です`);
+    shape = { k: 'polygon', n: v.sides, d: pos(v.diameter, `${ww} の polygon.diameter`) };
+  }
+  if (p.corner_radius !== undefined && k !== 'rect') fail(`${ww}: corner_radius は rect だけに指定できます`);
+  return { plane, at, origin, shape };
+}
+
+/* features の一覧を読んで確かめる。 戻り値: 正規化した一覧 (計算エンジンへ渡す。 JSON にできる形) */
+function parseFeatures(items, label) {
+  if (!Array.isArray(items) || !items.length) fail(`${label} は「- sketch: {...}」の形式の一覧で書いてください`);
+  const out = [], ids = new Set(), sketches = new Map(), used = new Set();
+  const claim = (id, ww) => { if (used.has(id)) fail(`${ww}: id「${id}」が重複しています`); used.add(id); };
+  let bodies = 0;
+  items.forEach((it, i) => {
+    const w = `${label} の ${i + 1} 番目`;
+    if (!isObj(it) || Object.keys(it).length !== 1) fail(`${w}: 「- sketch: {...}」の形式で書いてください (1 項目に 1 種類)`);
+    const type = Object.keys(it)[0], p = it[type], ww = `${w} (${type})`;
+    if (FEATURE_LATER.includes(type)) fail(`${ww}: ${type} は、まだ使えません (今後の段階で対応します)`);
+    if (!FEATURE_KINDS.includes(type)) fail(`${ww}: 未対応の種類です (使えるのは ${FEATURE_KINDS.join(' / ')})`);
+    if (!isObj(p)) fail(`${ww}: 値は {キー: 値, ...} の形式にしてください`);
+    const getSketch = () => {
+      if (typeof p.sketch === 'string') {
+        if (!sketches.has(p.sketch)) fail(`${ww}: スケッチ「${p.sketch}」がありません (これまでのスケッチ: ${[...sketches.keys()].join(' / ') || 'なし'})`);
+        return sketches.get(p.sketch);
+      }
+      if (isObj(p.sketch)) return parseSketchBody(p.sketch, `${ww} の sketch`, ids);
+      return fail(`${ww}: sketch にはスケッチの id か、{plane: XY, rect: [..]} の形式を書いてください`);
+    };
+    if (type === 'sketch') {
+      const id = String(p.id ?? '');
+      if (!id) fail(`${ww}: id が必要です (押し出しから sketch: <id> で参照します)`);
+      claim(id, ww);
+      const sk = parseSketchBody(p, ww, ids);
+      sketches.set(id, sk);
+      out.push({ t: 'sketch', id, ...sk });
+    } else if (type === 'extrude' || type === 'cut') {
+      const mode = type === 'cut' ? 'cut' : String(p.mode ?? 'add');
+      if (mode !== 'add' && mode !== 'cut') fail(`${ww}: mode は add か cut です`);
+      const sk = getSketch();
+      const through = p.through === true;
+      if (p.through !== undefined && typeof p.through !== 'boolean') fail(`${ww}: through は true か false です`);
+      if (through && p.depth !== undefined) fail(`${ww}: through と depth は同時に指定できません`);
+      if (through && mode === 'add') fail(`${ww}: through は切り取り (cut) だけに指定できます`);
+      if (!through && p.depth === undefined) fail(`${ww}: depth ${mode === 'cut' ? '(または through: true)' : ''}が必要です`);
+      const dir = String(p.direction ?? 'up');
+      if (!['up', 'down', 'both'].includes(dir)) fail(`${ww}: direction は up / down / both のいずれかです`);
+      let body = String(p.body ?? 'merge'), target = null;
+      if (mode === 'add') {
+        if (body !== 'merge' && body !== 'new') fail(`${ww}: body は merge (今の形につなげる) か new (別の立体として作り、部品の最後に融合する) です`);
+      } else if (p.target !== undefined) {
+        target = String(p.target);
+        if (target !== 'all' && !ids.has(target)) fail(`${ww}: target「${target}」の押し出しがありません (これまでの id: ${[...ids].join(' / ') || 'なし'} / all)`);
+      }
+      let id = p.id === undefined ? null : String(p.id);
+      if (id !== null) claim(id, ww);
+      if (mode === 'add') { if (id === null) id = `body${++bodies}`, claim(id, ww); ids.add(id); }
+      out.push({ t: 'extrude', id, mode, sk, depth: through ? null : pos(p.depth, `${ww} の depth`), through, dir, body, target });
+    } else if (type === 'hole') {
+      if (p.on === undefined) fail(`${ww}: on (穴をあける面) が必要です。 例: on: top`);
+      const on = parseFaceRef(p.on, `${ww} の on`, ids);
+      if (p.through !== undefined && typeof p.through !== 'boolean') fail(`${ww}: through は true か false です`);
+      if (p.through === true && p.depth !== undefined) fail(`${ww}: through と depth は同時に指定できません`);
+      const h = parseHoleBase(p, ww, Infinity);
+      const { pts, through } = holeSteps(h, 0, -1);
+      out.push({
+        t: 'hole', on, at: h.at, d: h.d, fit: h.fit, tol: h.tol, kind: h.kind, depth: h.depth, thread: h.thread, tilt: h.tilt, tdir: h.tdir || null,
+        cbD: h.cbD || 0, cbDepth: h.cbDepth || 0, cskD: h.cskD || 0, cskAngle: h.cskAngle || 0,
+        steps: pts.map((q) => ({ r: q.r, dz: -q.z })), through,
+      });
+    } else { // fillet / chamfer
+      const key = type === 'fillet' ? 'radius' : 'distance';
+      if (p.edges === undefined) fail(`${ww}: edges (辺の選び方) が必要です。 例: edges: {parallel: z}`);
+      const edges = parseEdgeSel(p.edges, `${ww} の edges`, ids);
+      const val = pos(p[key], `${ww} の ${key}`);
+      let body = null;
+      if (p.body !== undefined) { body = String(p.body); if (!ids.has(body)) fail(`${ww}: body「${body}」の押し出しがありません (これまでの id: ${[...ids].join(' / ') || 'なし'})`); }
+      out.push({ t: type, edges, value: val, body });
+    }
+  });
+  if (!out.some((f) => f.t === 'extrude' && f.mode === 'add')) fail(`${label} には、押し出し (extrude) が 1 つ以上必要です`);
+  return out;
+}
+
+/* ---- 既存の parts: (box / cylinder / hole / slot) を features に展開する ---- */
+const TDIR_NAMES = { '1,0': '+x', '-1,0': '-x', '0,1': '+y', '0,-1': '-y' };
+const rnd = (v) => Math.round(v * 1e9) / 1e9;
+// 解析済みの 1 つの部品 ({boxes, cyls}、部品の座標) から、features の一覧 (YAML に書く形) を作る
+function expandMech(mech) {
+  const items = [], cm = (s) => items.push({ comment: s });
+  mech.boxes.forEach((b) => {
+    const [x0, y0, z0] = b.at, [w, d, h] = b.size;
+    cm(`box「${b.name}」${b.size.map(rnd).join(' × ')}`);
+    items.push({ sketch: { id: `${b.name}_sk`, plane: 'XY', at: rnd(z0), origin: [rnd(x0), rnd(y0)], rect: [w, d], ...(b.cr ? { corner_radius: b.cr } : {}) } });
+    items.push({ extrude: { id: b.name, sketch: `${b.name}_sk`, depth: h, body: 'new' } });
+    if (b.ct) items.push({ chamfer: { edges: { of: `${b.name}.top` }, distance: b.ct, body: b.name } });
+    if (b.cb) items.push({ chamfer: { edges: { of: `${b.name}.bottom` }, distance: b.cb, body: b.name } });
+    b.holes.forEach((hh) => {
+      const o = { on: `${b.name}.top`, at: [rnd(x0 + hh.at[0]), rnd(y0 + hh.at[1])] };
+      if (!(hh.thread && Math.abs(hh.d - hh.thread.drill) < 1e-12)) o.diameter = hh.d;
+      if (hh.thread) { o.thread = hh.thread.name; if (hh.thread.depth != null) o.thread_depth = hh.thread.depth; }
+      if (hh.kind === 'counterbore') { o.cbore_d = hh.cbD; o.cbore_depth = hh.cbDepth; }
+      if (hh.kind === 'countersink') { o.csk_d = hh.cskD; o.csk_angle = hh.cskAngle; }
+      if (hh.depth != null) o.depth = hh.depth;
+      if (hh.tilt) { o.tilt = hh.tilt; o.tilt_dir = TDIR_NAMES[hh.tdir.join(',')]; }
+      if (hh.fit) o.fit = hh.fit;
+      if (hh.tol) o.tol = hh.tol;
+      items.push({ hole: o });
+    });
+    b.slots.forEach((sl) => items.push({ cut: { sketch: { plane: 'XY', at: rnd(z0 + h), origin: [rnd(x0 + sl.cx), rnd(y0 + sl.cy)], slot: { width: sl.w, length: sl.len, dir: sl.dir } }, through: true, target: b.name } }));
+  });
+  mech.cyls.forEach((c) => {
+    cm(`cylinder「${c.name}」φ${rnd(c.d)} × ${rnd(c.h)}`);
+    items.push({ sketch: { id: `${c.name}_sk`, plane: 'XY', at: rnd(c.at[2]), origin: [rnd(c.at[0]), rnd(c.at[1])], circle: c.d } });
+    items.push({ extrude: { id: c.name, sketch: `${c.name}_sk`, depth: c.h, body: 'new' } });
+    if (c.ft) items.push({ fillet: { edges: { of: `${c.name}.top` }, radius: c.ft, body: c.name } });
+    else if (c.ct) items.push({ chamfer: { edges: { of: `${c.name}.top` }, distance: c.ct, body: c.name } });
+    if (c.fb) items.push({ fillet: { edges: { of: `${c.name}.bottom` }, radius: c.fb, body: c.name } });
+    else if (c.cb) items.push({ chamfer: { edges: { of: `${c.name}.bottom` }, distance: c.cb, body: c.name } });
+  });
+  return items;
+}
+/* YAML の 1 行 (flow 形式) に書く */
+function yflow(v) {
+  if (typeof v === 'number') return String(rnd(v));
+  if (typeof v === 'boolean') return String(v);
+  if (typeof v === 'string') return /^[A-Za-z_][\w.]*$/.test(v) ? v : `'${v.replace(/'/g, "''")}'`;
+  if (Array.isArray(v)) return `[${v.map(yflow).join(', ')}]`;
+  return `{${Object.entries(v).map(([k, x]) => `${k}: ${yflow(x)}`).join(', ')}}`;
+}
+function featuresYAML(items, indent) {
+  const pad = ' '.repeat(indent);
+  return items.map((it) => (it.comment ? `${pad}# ${it.comment}` : `${pad}- ${Object.keys(it)[0]}: ${yflow(Object.values(it)[0])}`)).join('\n');
+}
+/* 展開した features の全体 (読み取り専用の表示用)。 単品は features:、組立は components.<部品>.features: */
+function expandedText(mech) {
+  if (mech.assembly) {
+    const lines = ['components:'];
+    mech.assembly.defs.forEach((def) => {
+      lines.push(`  ${def.key}:${def.title && def.title !== def.key ? `        # ${def.title}` : ''}`, '    features:', featuresYAML(expandMech(def.mech), 6));
+    });
+    lines.push('# assembly: (配置) は、今までと同じ書き方のまま変わりません');
+    return lines.join('\n');
+  }
+  return ['features:', featuresYAML(expandMech(mech), 2)].join('\n');
+}
+/* 計算エンジンへ渡す部品の一覧: [{ key (組立の部品キー。単品は null), features (正規化済み), placements (組立の配置。単品は null) }] */
+function featureParts(mech) {
+  if (mech.assembly) {
+    return mech.assembly.defs.map((def) => ({
+      key: def.key, features: parseFeatures(expandMech(def.mech).filter((x) => !x.comment), `components.${def.key}.features`),
+      placements: mech.assembly.insts.filter((i) => i.part === def.key).map((i) => ({ id: i.id, rotate: i.rotate, at: i.at })),
+    }));
+  }
+  return [{ key: null, features: parseFeatures(expandMech(mech).filter((x) => !x.comment), 'features'), placements: null }];
+}

@@ -218,6 +218,7 @@ const ed = $('editor'), errBox = $('error'), statusEl = $('status'), helpEl = $(
 const panel = $('panel'), resultbar = $('resultbar'), stepsEl = $('steps');
 const texts = Object.assign({}, SAMPLES);
 const store = { history: [], approval: null, pendingNote: '' };
+let featuresOpen = false, lastCopied = ''; // features の展開結果の表示 (開閉・コピーした内容。 後者はテスト用)
 let slot = 'mechanical', cur = null, wf = null, dwgIdx = 0, step = 1, lastView = '', fitNext = true, timer = 0, flash = '';
 let curDomain = 'mechanical', curMode = '3d';
 
@@ -291,7 +292,7 @@ function buildMechWF(spec, scene) {
   const kind = asm ? 'asm' : 'single';
   const holes = mech.boxes.reduce((n, b) => n + b.holes.length, 0);
   return {
-    domain: 'mechanical', ikey, interference, spec, project, solids, drawings, drawing: d0, rules, meshes, hash: hashSpec(spec), asm, bom,
+    domain: 'mechanical', ikey, interference, featuresText: (() => { try { return expandedText(mech); } catch (err) { return ''; } })(), spec, project, solids, drawings, drawing: d0, rules, meshes, hash: hashSpec(spec), asm, bom,
     reqKind: kind, projText: ' / 第三角法',
     info1ok: requiredKeys(kind).every((k) => project[k]) && (!asm || asm.defs.every((x) => x.material)),
     btn: { m3: ['dl-step', 'dl-stl'], m2: ['dl-dxf', 'dl-svg', 'dl-step'] },
@@ -309,7 +310,10 @@ function buildMechWF(spec, scene) {
     },
     summaryHTML: () => `${asm ? `<h3>部品表(組立)</h3><table class="grid"><thead><tr><th>品番</th><th>部品名</th><th>材質</th><th>図番</th><th>数量</th></tr></thead><tbody>${bom.map((r) => `<tr><td>${r.no}</td><td>${E(r.title)}</td><td>${r.material ? E(r.material) : '<span class="chip ng">未記入</span>'}</td><td>${E(r.drawing_no || `${project.drawing_no || '?'}-${r.no}`)}</td><td>${r.qty}</td></tr>`).join('')}</tbody></table>
       <p class="muted">配置: ${asm.insts.map((i) => `${E(i.id)}=${E(i.part)}${i.rotate ? ` (${i.rotate}°)` : ''}`).join(' / ')}</p>` : ''}
-      <h3>形状サマリ</h3><p>直方体 ${mech.boxes.length} / 円柱 ${mech.cyls.length} / 穴 ${holes} ／ 外形 ${fmt(d0.bbox.W)} × ${fmt(d0.bbox.D)} × ${fmt(d0.bbox.H)} mm</p>`,
+      <h3>形状サマリ</h3><p>直方体 ${mech.boxes.length} / 円柱 ${mech.cyls.length} / 穴 ${holes} ／ 外形 ${fmt(d0.bbox.W)} × ${fmt(d0.bbox.D)} × ${fmt(d0.bbox.H)} mm</p>
+      <details id="ft-details" class="ft"${featuresOpen ? ' open' : ''}><summary>features に展開した結果 (読み取り専用)</summary>
+        <p class="muted">今の入力 (parts:) を features の書き方に直した例です。 書き方の参考にしてください (この内容は、図面・3D 表示には使っていません)。 面の向き: front = 正面図で見える面 (-y 側) / back = +y 側 / right = 右側面図で見える面 (+x 側) / left = -x 側 / top = +z 側 / bottom = -z 側</p>
+        <pre id="ft-text" class="code">${E(wf.featuresText)}</pre><button data-act="copy-features">コピー</button></details>`,
     exports: mkExports(base, project, rules, d0, [
       { id: 'step', label: '3D STEP', name: `${base}_model.step`, mime: 'model/step', kernel: 'step', data: null }, // STEP は計算エンジンだけで作る
       { id: 'stl', label: '3D STL', name: `${base}_model.stl`, mime: 'model/stl', kernel: 'stl', data: () => toSTL(meshes) },
@@ -661,6 +665,7 @@ $('dl-stl').addEventListener('click', () => {
 });
 
 /* 工程パネル内の操作 (イベント委譲) */
+panel.addEventListener('toggle', (e) => { if (e.target.id === 'ft-details') featuresOpen = e.target.open; }, true);
 panel.addEventListener('click', async (e) => {
   const t = e.target.closest('button');
   if (!t || t.disabled) return;
@@ -668,6 +673,19 @@ panel.addEventListener('click', async (e) => {
   const act = t.dataset.act;
   if (!act || !wf) return;
   const P = wf.project;
+  if (act === 'copy-features') {
+    const text = wf.featuresText || '';
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch (err) { /* 下の方法で試す */ }
+    if (!ok) { // クリップボードの API が使えない環境 (file:// など): 選択してコピーする
+      const ta = document.createElement('textarea'); ta.value = text; ta.style.cssText = 'position:fixed;left:-1000px'; document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand('copy'); } catch (err) { ok = false; } ta.remove();
+    }
+    lastCopied = text;
+    t.textContent = ok ? 'コピーしました' : 'コピーできませんでした (文字を選んでコピーしてください)';
+    setTimeout(() => { t.textContent = 'コピー'; }, 2000);
+    return;
+  }
   if (act === 'approve') {
     const by = ($('appr-name').value || '').trim();
     if (!by) { $('appr-name').focus(); flash = ''; setError('検図者の氏名を入力してください'); return; }
@@ -765,9 +783,10 @@ Kernel.onStatus((st) => {
 });
 setTimeout(() => Kernel.start().catch(() => {}), 0); // 先に画面を描いてから読み込みを始める
 window.__cad = {
+  get lastCopied() { return lastCopied; },
   kernel: Kernel,
   run, goStep, kernelExport, interferenceFor, floatingParts,
   // 干渉の計算が終わるまで待つ (テスト用)
   settled: async () => { for (let i = 0; i < 2000 && wf && ((wf.interference && wf.interference.state === 'pending') || (wf.drawings && wf.drawings.some((x) => x.d.state === 'pending'))); i++) await new Promise((r) => setTimeout(r, 30)); }, kernelModelOf, get cur() { return cur; }, get wf() { return wf; }, store, toDXF, toSTL, makeZip, sheetSVG,
-  parseMech, solidsOf, buildDrawing, sectionFor, buildSectionDrawing, collinearReduce, parseSections, jscad: jscadModeling, build3dMech, conformPolys, buildScene, jsyaml,
+  parseMech, parseFeatures, expandMech, expandedText, featureParts, FACE_NAMES, solidsOf, buildDrawing, sectionFor, buildSectionDrawing, collinearReduce, parseSections, jscad: jscadModeling, build3dMech, conformPolys, buildScene, jsyaml,
 };
