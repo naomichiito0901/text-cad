@@ -257,7 +257,7 @@ const mkExports = (base, project, rules, drawing, extra, bom, scale3d) => [
 function buildMechWF(spec, scene) {
   let mech = parseMech(spec), legacy = null;
   // parts: の入力も、features に展開した形を計算エンジンが作る (図面の寸法は、今の parts: の記述をそのまま使う)
-  if (!mech.features) { legacy = mech; mech = featuresFromLegacy(spec, legacy); }
+  if (!mech.features) { legacy = mech; mech = featuresFromLegacy(legacy); }
   const project = parseProject(spec), solids = solidsOf(mech);
   const feat = true, featWait = feat && mech.featState !== 'done'; // features の部品は、計算エンジンが形を求めるまで、図面・干渉を「計算中」にする
   // features の寸法の自動記入: 今の parts: と同じ形の記述に直せるときは、その記述 (箱・円柱・穴・長穴) を図面に使う。 直せないときは、全体の寸法だけ
@@ -284,7 +284,7 @@ function buildMechWF(spec, scene) {
     drawings = [{ key: 'asm', label: '組立図', suffix: '_asm', d: buildDrawing(drawS, project, revRows, { bom, balloons, cuts: secs, views: featWait ? { state: 'pending' } : viewsFor(solids, onViews) }) }];
     asm.defs.forEach((def) => {
       const pj = { ...project, title: def.title, material: def.material, drawing_no: def.drawing_no || `${project.drawing_no}-${def.n}` };
-      drawings.push({ key: def.key, label: `部品図 ${def.n}: ${def.title}`, suffix: `_part${def.n}-${def.key}`, d: buildDrawing(ann ? solidsOf(ann.defMechs[def.mech.annIndex]) : solidsOf(def.mech), pj, revRows, { views: featWait ? { state: 'pending' } : viewsFor(solidsOf(def.mech), onViews), extraDims: extraOf(def.mech.annIndex) }) });
+      drawings.push({ key: def.key, label: `部品図 ${def.n}: ${def.title}`, suffix: `_part${def.n}-${def.key}`, d: buildDrawing(ann ? solidsOf(ann.defMechs[asm.defs.indexOf(def)]) : solidsOf(def.mech), pj, revRows, { views: featWait ? { state: 'pending' } : viewsFor(solidsOf(def.mech.features ? def.mech : featuresFromLegacy(def.mech)), onViews), extraDims: extraOf(asm.defs.indexOf(def)) }) });
     });
     mechs = asm.defs.map((d) => d.mech);
   } else {
@@ -300,7 +300,7 @@ function buildMechWF(spec, scene) {
   const kind = asm ? 'asm' : 'single';
   const holes = drawS.reduce((n, o) => n + (o.holes ? o.holes.length : 0), 0);
   return {
-    domain: 'mechanical', ikey, interference, featuresText: (() => { try { return expandedText(legacy || mech); } catch (err) { return ''; } })(), spec, project, solids, drawings, drawing: d0, rules, meshes, hash: hashSpec(spec), asm, bom,
+    domain: 'mechanical', ikey, drawSolids: drawS, interference, featuresText: (() => { try { return expandedText(legacy || mech); } catch (err) { return ''; } })(), spec, project, solids, drawings, drawing: d0, rules, meshes, hash: hashSpec(spec), asm, bom,
     reqKind: kind, projText: ' / 第三角法',
     info1ok: requiredKeys(kind).every((k) => project[k]) && (!asm || asm.defs.every((x) => x.material)),
     btn: { m3: ['dl-step', 'dl-stl'], m2: ['dl-dxf', 'dl-svg', 'dl-step'] },
@@ -796,5 +796,5 @@ window.__cad = {
   run, goStep, kernelExport, interferenceFor, floatingParts,
   // 干渉の計算が終わるまで待つ (テスト用)
   settled: async () => { for (let i = 0; i < 2000 && wf && ((wf.interference && wf.interference.state === 'pending') || (wf.drawings && wf.drawings.some((x) => x.d.state === 'pending'))); i++) await new Promise((r) => setTimeout(r, 30)); }, kernelModelOf, get cur() { return cur; }, get wf() { return wf; }, store, toDXF, toSTL, makeZip, sheetSVG,
-  parseMech, parseFeatures, expandMech, expandedText, featureParts, FACE_NAMES, solidsOf, buildDrawing, sectionFor, buildSectionDrawing, collinearReduce, parseSections, build3dMech, conformPolys, buildScene, jsyaml,
+  parseMech, holeSteps, parseFeatures, expandMech, expandedText, featureParts, FACE_NAMES, solidsOf, buildDrawing, sectionFor, buildSectionDrawing, collinearReduce, parseSections, build3dMech, conformPolys, buildScene, jsyaml,
 };

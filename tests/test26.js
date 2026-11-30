@@ -25,53 +25,41 @@ fs.mkdirSync(S, { recursive: true });
     await p.waitForTimeout(1000);
     const err = (await p.textContent('#error')) || '';
     if (err) { errs.push(`[${k}] ${err}`); continue; }
+    // parts: は、features に展開した形を計算エンジンが作る (5-5)。 展開した features の形が、解析的な記述 (図面の寸法に使う記述) と同じ外形・有効な形になること
     const out = await p.evaluate(async () => {
       try {
         const A = window.__cad, wf = A.wf, mech = A.parseMech(wf.spec);
-        return await A.kernel.call('compareFeatures', { model: A.kernelModelOf(wf.solids), parts: A.featureParts(mech) });
+        const r = await A.kernel.call('buildFeatures', { parts: A.featureParts(mech), withStep: true });
+        const bbs = wf.drawSolids.reduce((m, o) => { const k = o.inst === undefined ? '_' : o.inst; const q = m[k] || (m[k] = [[1e9, 1e9, 1e9], [-1e9, -1e9, -1e9]]); [o.x0, o.y0, o.z0].forEach((v, i) => { q[0][i] = Math.min(q[0][i], v); }); [o.x1, o.y1, o.z1].forEach((v, i) => { q[1][i] = Math.max(q[1][i], v); }); return m; }, {});
+        return { step: r.step, parts: r.parts, bbs };
       } catch (e) { return { error: String((e && e.message) || e) }; }
     });
     if (out.error) { check(`${k}: features の形を作れる`, false, `(${out.error})`); continue; }
-    // features の形の STEP (validate8.py が OpenCascade で読み直し、理論値と照合する)
-    const st = await p.evaluate(async () => { const A = window.__cad; return (await A.kernel.call('buildFeatures', { parts: A.featureParts(A.parseMech(A.wf.spec)), withStep: true })).step; });
-    fs.writeFileSync(S + `ft_${k}.step`, st);
+    fs.writeFileSync(S + `ft_${k}.step`, out.step); // features の形の STEP (validate8.py が OpenCascade で読み直し、理論値と照合する)
     const bad = [];
-    out.rows.forEach((r) => {
+    out.parts.forEach((r) => {
       parts++;
-      if (r.error) { bad.push(`${r.inst}: ${r.error}`); return; }
-      const L = r.legacy, F = r.feat, rel = (a, c) => Math.abs(a - c) / Math.max(Math.abs(a), 1e-9);
-      worstV = Math.max(worstV, rel(L.volume, F.volume)); worstA = Math.max(worstA, rel(L.area, F.area)); worstD = Math.max(worstD, (r.aMinusB + r.bMinusA) / L.volume);
-      if (rel(L.volume, F.volume) > 1e-6) bad.push(`${r.inst} 体積 ${L.volume} / ${F.volume}`);
-      if (rel(L.area, F.area) > 1e-6) bad.push(`${r.inst} 表面積 ${L.area} / ${F.area}`);
-      if (L.faces !== F.faces) bad.push(`${r.inst} 面の数 ${L.faces} / ${F.faces}`);
-      if (L.solids !== F.solids) bad.push(`${r.inst} 立体の数 ${L.solids} / ${F.solids}`);
-      if (!F.valid || !L.valid) bad.push(`${r.inst} 有効でない`);
-      if ([0, 1].some((i) => [0, 1, 2].some((j) => Math.abs(L.bbox[i][j] - F.bbox[i][j]) > 1e-6))) bad.push(`${r.inst} 外形`);
-      if ((r.aMinusB + r.bMinusA) > 1e-6 * L.volume) bad.push(`${r.inst} 形の差 ${r.aMinusB} + ${r.bMinusA}`);
+      const bb = out.bbs[r.inst === null || r.inst === undefined ? '_' : r.inst];
+      if (!r.valid || !(r.volume > 0)) bad.push(`${r.inst} 有効でない`);
+      if (bb && [0, 1].some((i) => [0, 1, 2].some((j) => Math.abs(r.bbox[i][j] - bb[i][j]) > 1e-6))) bad.push(`${r.inst} 外形 ${JSON.stringify(r.bbox)} / ${JSON.stringify(bb)}`);
     });
-    if (out.unmatched.length) bad.push(`対応のない部品 ${out.unmatched}`);
-    check(`${k}: features の形が今の形と同じ (${out.rows.length} 部品)`, bad.length === 0, bad.length ? `(${bad.slice(0, 3).join(' / ')})` : '');
+    check(`${k}: features の形が有効で、外形が解析的な記述と同じ (${out.parts.length} 部品)`, bad.length === 0, bad.length ? `(${bad.slice(0, 3).join(' / ')})` : '');
   }
-
-  /* ---- 負の確認: 形を変えると、比較が失敗すること (比較が空振りでないことの確認) ---- */
-  await p.fill('#editor', frozen.sample.yaml || initial); await p.click('#reset-text'); await p.waitForTimeout(900);
-  const neg = await p.evaluate(async () => {
-    const A = window.__cad, wf = A.wf, mech = A.parseMech(wf.spec), parts = A.featureParts(mech);
-    parts[0].features.find((f) => f.t === 'extrude').depth += 1; // 板の厚みを 1 変える
-    const r = await A.kernel.call('compareFeatures', { model: A.kernelModelOf(wf.solids), parts });
-    return r.rows[0];
-  });
-  check('負の確認: 厚みを 1 変えると、体積と形の差が検出される', Math.abs(neg.legacy.volume - neg.feat.volume) > 1 && neg.aMinusB + neg.bMinusA > 1);
 
   /* ---- 組立の配置 (回転・移動) ---- */
   const asmYaml = (rot, at) => 'mode: 3d\ndomain: mechanical\nproject: {title: 配置, drawing_no: R-1, material: SS400, designer: a, drafter: b, date: 2026-11-25, rev: A}\ncomponents:\n  plate:\n    title: プレート\n    parts:\n      - box: {name: body, size: [40, 20, 10], at: [5, 3, 0]}\n      - hole: {target: body, diameter: 6, at: [10, 8]}\n      - slot: {target: body, width: 4, length: 12, at: [28, 10], dir: x}\n      - cylinder: {name: pin, diameter: 8, height: 6, at: [30, 10, 10], chamfer: 1}\nassembly:\n  - {id: P1, part: plate, rotate: ' + rot + ', at: [' + at + ']}\n  - {id: P2, part: plate, rotate: 0, at: [100, 0, 0]}\n';
   for (const [rot, at] of [[0, '0, 0, 0'], [90, '50, 0, 5'], [180, '-20, 40, 0'], [270, '10, -30, 2']]) {
     await p.fill('#editor', asmYaml(rot, at)); await p.waitForTimeout(900);
+    // 配置 (回転・移動) つきの features の形 (計算エンジン) の外形が、解析的に配置した立体の外形と同じ
     const out = await p.evaluate(async () => {
-      try { const A = window.__cad, wf = A.wf; return await A.kernel.call('compareFeatures', { model: A.kernelModelOf(wf.solids), parts: A.featureParts(A.parseMech(wf.spec)) }); } catch (e) { return { error: String(e.message || e) }; }
+      try {
+        const A = window.__cad, wf = A.wf, r = await A.kernel.call('buildFeatures', { parts: A.featureParts(A.parseMech(wf.spec)) });
+        const bbs = wf.drawSolids.reduce((m, o) => { const q = m[o.inst] || (m[o.inst] = [[1e9, 1e9, 1e9], [-1e9, -1e9, -1e9]]); [o.x0, o.y0, o.z0].forEach((v, i) => { q[0][i] = Math.min(q[0][i], v); }); [o.x1, o.y1, o.z1].forEach((v, i) => { q[1][i] = Math.max(q[1][i], v); }); return m; }, {});
+        return { parts: r.parts, bbs };
+      } catch (e) { return { error: String(e.message || e) }; }
     });
-    const ok = !out.error && out.rows.length === 2 && out.rows.every((r) => !r.error && Math.abs(r.legacy.volume - r.feat.volume) < 1e-6 * r.legacy.volume && r.legacy.faces === r.feat.faces && r.aMinusB + r.bMinusA < 1e-6 * r.legacy.volume && [0, 1].every((i) => [0, 1, 2].every((j) => Math.abs(r.legacy.bbox[i][j] - r.feat.bbox[i][j]) < 1e-6)));
-    check(`組立の配置 (回転 ${rot}°、移動 ${at}): features の形が同じ`, ok, out.error ? `(${out.error})` : '');
+    const ok = !out.error && out.parts.length === 2 && out.parts.every((r) => out.bbs[r.inst] && r.valid && [0, 1].every((i) => [0, 1, 2].every((j) => Math.abs(r.bbox[i][j] - out.bbs[r.inst][i][j]) < 1e-6)));
+    check(`組立の配置 (回転 ${rot}°、移動 ${at}): features の形の外形が、配置した立体と同じ`, ok, out.error ? `(${out.error})` : JSON.stringify(out.parts && out.parts.map((r) => r.bbox)));
   }
 
   /* ---- features を直接書く (書き方・面の名前・平面の向き・理論値) ---- */

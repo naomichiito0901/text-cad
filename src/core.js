@@ -363,7 +363,7 @@ function build2dMech(spec) {
    まだ求まっていなければ空 (求まったら描き直す) ---- */
 function build3dMech(spec) {
   let m = parseMech(spec);
-  if (!m.features) m = featuresFromLegacy(spec, m);
+  if (!m.features) m = featuresFromLegacy(m);
   const meshes = [];
   ((m.featInfo && m.featInfo.meshes) || []).forEach((q) => {
     const geo = new THREE.BufferGeometry();
