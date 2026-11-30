@@ -24,7 +24,12 @@ const { cases, samples, interference } = require('./cases');
     if (c.yaml) await p.fill('#editor', c.yaml); else if (c.btn) await p.click(c.btn); else await p.fill('#editor', initial);
     await p.waitForTimeout(900);
     const out = await p.evaluate(async () => {
-      const A = window.__cad, S = A.wf.solids, model = A.kernelModelOf(S), res = [];
+      const A = window.__cad, S = A.wf.drawSolids, model = A.kernelModelOf(A.wf.solids), res = [];
+      // 理論値を求めるための、立体の解析的な記述 (5-5 で本体からは削除した、箱・円柱・穴の記述。 検証用にここで作る)
+      const tmodel = S.map((s) => (s.kind === 'cyl' ? { kind: 'cyl', name: s.name, inst: s.inst, cx: s.cx, cy: s.cy, r: s.r, z0: s.z0, z1: s.z1, ct: s.ct || 0, cb: s.cb || 0, ft: s.ft || 0, fb: s.fb || 0 } : {
+        kind: 'box', name: s.name, inst: s.inst, x0: s.x0, y0: s.y0, z0: s.z0, x1: s.x1, y1: s.y1, z1: s.z1, cr: s.cr || 0, ct: s.ct || 0, cb: s.cb || 0,
+        holes: s.holes.map((h) => { if (h.tilt) return { tilt: { x: h.x, y: h.y, d: h.d, angle: h.tilt, dir: h.tdir } }; const { pts, through } = A.holeSteps(h, s.z1, s.z0); return { rev: { x: h.x, y: h.y, pts, through } }; }),
+        slots: (s.slots || []).map((sl) => ({ cx: sl.cx, cy: sl.cy, w: sl.w, len: sl.len, dir: sl.dir })) }));
       // 理論値: 切断面での、高さ z ごとの材料の区間を、立体の記述から求める
       const NZ = 6000, merge = (iv) => { iv.sort((a, b) => a[0] - b[0]); const o = []; iv.forEach((q) => { if (o.length && q[0] <= o[o.length - 1][1]) o[o.length - 1][1] = Math.max(o[o.length - 1][1], q[1]); else o.push(q.slice()); }); return o; };
       const minus = (base, voids) => { let cur = base; merge(voids.slice()).forEach(([a, b]) => { const nx = []; cur.forEach(([p0, p1]) => { if (b <= p0 || a >= p1) nx.push([p0, p1]); else { if (a > p0) nx.push([p0, a]); if (b < p1) nx.push([b, p1]); } }); cur = nx; }); return cur; };
@@ -67,7 +72,7 @@ const { cases, samples, interference } = require('./cases');
       };
       const theory = (plane, cc) => { // 部品ごと (inst が同じ立体はまとめる) の断面積
         const g = new Map();
-        model.forEach((m) => { const key = m.inst !== undefined ? m.inst : '_'; if (!g.has(key)) g.set(key, []); g.get(key).push(m); });
+        tmodel.forEach((m) => { const key = m.inst !== undefined ? m.inst : '_'; if (!g.has(key)) g.set(key, []); g.get(key).push(m); });
         const out = {};
         g.forEach((ms, key) => {
           const z0 = Math.min(...ms.map((m) => m.z0)), z1 = Math.max(...ms.map((m) => m.z1)), dz = (z1 - z0) / NZ; let area = 0;
@@ -118,7 +123,7 @@ const { cases, samples, interference } = require('./cases');
     const dens = await p.evaluate(async () => {
       const A = window.__cad, wf = A.wf, model = A.kernelModelOf(wf.solids), out = [];
       for (const dw of wf.drawings.filter((x) => x.key.startsWith('sec'))) {
-        const sec = A.parseSections(wf.spec, wf.solids).find((x) => `sec${x.label}` === dw.key);
+        const sec = A.parseSections(wf.spec, wf.drawSolids).find((x) => `sec${x.label}` === dw.key);
         const groups = (await A.kernel.call('section', { model, plane: String(sec.plane || 'y').toLowerCase(), at: sec.at })).groups;
         out.push({ area: groups.reduce((t, g) => t + g.area, 0), scale: dw.d.scale });
       }
@@ -138,11 +143,9 @@ const { cases, samples, interference } = require('./cases');
   await q.waitForFunction(() => window.__cad && window.__cad.kernel.state.phase === 'error', null, { timeout: 30000 });
   q.on('dialog', (d) => d.accept());
   await q.click('[data-step="2"]'); await q.click('#load-feat'); await q.waitForTimeout(500);
-  const un = await q.evaluate(() => window.__cad.wf.drawings.filter((x) => x.key.startsWith('sec')).map((d) => ({ state: d.d.state, texts: d.d.prims.filter((p) => p.t === 'text').map((p) => p.s).join('|') })));
-  check('計算エンジンなし: 断面図が unavailable になり、案内が図面に出る', un.length >= 1 && un.every((x) => x.state === 'unavailable' && /断面図を作れません/.test(x.texts)), JSON.stringify(un[0]).slice(0, 120));
-  await q.click('[data-step="5"]'); await q.waitForTimeout(400);
-  await q.fill('#appr-name', '検図者A');
-  check('計算エンジンなし: 検図 E06 で止まり、承認できない', (await q.isDisabled('[data-act="approve"]')) && /断面図・三面図が作成できている/.test((await q.textContent('#panel')) || ''));
+  // 形は計算エンジンだけで作る (5-5): 使えないときは、使えない理由を表示する (断面図・検図には進まない)
+  const unMsg = (await q.textContent('#error')) || '';
+  check('計算エンジンなし: 使えない理由が表示される', /計算エンジン/.test(unMsg) && /使えません/.test(unMsg), unMsg.slice(0, 80));
   check('計算エンジンなし: ページのエラーなし', qerrs.length === 0, qerrs.join(' / '));
 
   console.log('ERRORS', errs);

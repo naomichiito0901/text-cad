@@ -63,7 +63,7 @@ function solidsOf(m) {
       x0: bb[0][0], y0: bb[0][1], z0: bb[0][2], x1: bb[1][0], y1: bb[1][1], z1: bb[1][2], holes: [], slots: [], cr: 0, ct: 0, cb: 0,
     });
     m.featParts.forEach((fp) => {
-      if (m.single || !fp.placements) { const q = loc.find((x) => x.key === fp.key); mk(fp.key || 'part', undefined, fp, null, q ? q.bbox : [[0, 0, 0], [1, 1, 1]]); return; }
+      if (m.single || !fp.placements) { const q = loc.find((x) => x.key === fp.key); mk(fp.key || 'part', fp.inst, fp, null, q ? q.bbox : [[0, 0, 0], [1, 1, 1]]); return; }
       fp.placements.forEach((pl) => { const q = inst.find((x) => x.inst === pl.id); mk(pl.id, pl.id, fp, pl, q ? q.bbox : [[0, 0, 0], [1, 1, 1]]); });
     });
     return S;

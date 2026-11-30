@@ -104,16 +104,10 @@ const { head, interference } = require('./cases');
   q.on('pageerror', (e) => qerrs.push(e.message));
   await q.goto('file://' + path.resolve(__dirname, '../dist/index.html'));
   await q.waitForFunction(() => window.__cad && window.__cad.kernel.state.phase === 'error', null, { timeout: 30000 });
-  await q.click('[data-step="4"]'); await q.waitForTimeout(500);
-  const un = await q.evaluate(() => ({ state: window.__cad.wf.drawing.state, texts: window.__cad.wf.drawing.prims.filter((x) => x.t === 'text').map((x) => x.s).join('|'), lines: window.__cad.wf.drawing.prims.filter((x) => x.layer === 'OUTLINE' || x.layer === 'HIDDEN').length }));
-  check('計算エンジンなし: 三面図の線は描かれず、案内が出る', un.state === 'unavailable' && un.lines === 0 && /三面図の線を描けません/.test(un.texts));
-  let got = false;
-  q.once('download', () => { got = true; });
-  await q.click('#dl-dxf'); await q.waitForTimeout(500);
-  check('計算エンジンなし: 不完全な図面の DXF は出力しない', !got && /出力できません/.test((await q.textContent('#error')) || ''));
-  await q.click('[data-step="5"]'); await q.waitForTimeout(400);
-  await q.fill('#appr-name', '検図者A');
-  check('計算エンジンなし: 検図 E06 で止まり、承認できない', (await q.isDisabled('[data-act="approve"]')) && /断面図・三面図が作成できている/.test((await q.textContent('#panel')) || ''));
+  await q.click('[data-step="2"]'); await q.waitForTimeout(500);
+  // 形は計算エンジンだけで作る (5-5): 使えないときは、使えない理由を表示する (三面図・検図には進まない)
+  const unMsg = (await q.textContent('#error')) || '';
+  check('計算エンジンなし: 使えない理由が表示される', /計算エンジン/.test(unMsg) && /使えません/.test(unMsg), unMsg.slice(0, 80));
   check('計算エンジンなし: ページのエラーなし', qerrs.length === 0, qerrs.join(' / '));
 
   console.log('ERRORS', errs);

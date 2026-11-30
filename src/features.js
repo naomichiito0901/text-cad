@@ -336,6 +336,31 @@ function featureParts(mech) {
   return [{ key: null, features: parseFeatures(expandMech(mech).filter((x) => !x.comment), 'features'), placements: null }];
 }
 
+/* ---- parts: の入力を、features に展開した形にして、計算エンジンの経路に乗せる (5-5) ----
+   形 (3D 表示・STEP・干渉・断面・三面図) は、parts: の立体 (箱・円柱) を 1 つずつ features に展開した形から、計算エンジンが作る。
+   立体ごとに作るのは、今までと同じ単位で干渉 (同じ部品どうしは除く) を調べ、部品ごとに融合するため。
+   図面の寸法・中心線・引出し線は、今の parts: の記述 (legacy) をそのまま使う (test29 で、features に書き換えても同じ図面になることを確かめている)。
+   legacy: parseMech(spec) の結果 (parts: / components + parts:。 組立は配置ずみの立体)。 戻り値は parseFeatureMech の仲間 */
+function featuresFromLegacy(legacy) {
+  const one = (o) => ({ boxes: o.at && o.size ? [o] : [], cyls: o.at && o.d ? [o] : [] });
+  const items = [...legacy.boxes, ...legacy.cyls];
+  const featParts = items.map((o) => ({
+    key: o.name, inst: o.inst,
+    features: parseFeatures(expandMech(one(o)).filter((x) => !x.comment), `parts の ${o.name}`),
+    placements: null,
+  }));
+  const entry = featureInfoFor(featParts.map((p) => ({ key: p.key, features: p.features, placements: null }))); // 計算エンジンで形を求める (非同期)
+  if (entry.state === 'error') fail(entry.error);
+  if (entry.state === 'unavailable') fail('形は計算エンジンで作ります。 計算エンジンを読み込めなかったため、使えません (ページを読み込み直してください)');
+  const info = entry.state === 'done' ? entry.info : null;
+  const defMechs = legacy.assembly ? legacy.assembly.defs.map((d) => d.mech) : [legacy];
+  return {
+    features: true, single: true, legacy: true, boxes: [], cyls: [], featParts, featInfo: info, featState: entry.state,
+    assembly: legacy.assembly || null,
+    ann: { complete: true, unmapped: [], extraDims: defMechs.map(() => []), mech: legacy, defMechs },
+  };
+}
+
 /* ---- features: で書かれた入力 (単品: features: / 組立: components.<部品>.features:) を、部品の一覧にする ----
    戻り値は parseMech の結果の仲間: { features: true, boxes: [], cyls: [], featParts, featInfo, featState, assembly }
    featParts: 計算エンジンへ渡す [{ key, features (正規化済み), placements ([{id, rotate, at}] 組立の配置。単品は null) }] */

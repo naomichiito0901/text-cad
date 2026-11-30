@@ -74,31 +74,16 @@ fs.mkdirSync(S, { recursive: true });
   const q = await mkPage();
   await q.goto('file://' + path.resolve(__dirname, '../dist/index.html'));
   await q.waitForFunction(() => window.__cad && window.__cad.kernel.state.phase === 'error', null, { timeout: 30000 });
-  await q.click('[data-step="6"]'); await q.waitForTimeout(400);
-  // STEP: 作れない。 エラーを表示し、ファイルは出ない
+  // 形は計算エンジンだけで作る (5-5)。 使えないときは、案件を読み込めない理由を表示し、STEP / STL / 検図・納品には進まない
+  await q.waitForTimeout(500);
+  const errMsg = (await q.textContent('#error')) || '';
   let gotFile = false;
-  q.once('download', () => { gotFile = true; });
-  await q.click('[data-act="f-exp"][data-id="step"]'); await q.waitForTimeout(800);
-  const stepMsg = await q.textContent('#error');
-  const stepDownloaded = gotFile; // この後の STL のダウンロードで立つ前に控える
-  // STL: 旧実装 (メッシュ) で出る
-  let stlOld = '';
-  try {
-    const [dl] = await Promise.all([q.waitForEvent('download', { timeout: 10000 }), q.click('[data-act="f-exp"][data-id="stl"]')]);
-    stlOld = fs.readFileSync(await dl.path(), 'utf8').slice(0, 20);
-  } catch (e) { stlOld = 'download なし'; }
-  // 検図: 干渉を確認できないので (E03)、承認できない (= 納品にも進めない)
-  await q.click('[data-step="5"]'); await q.waitForTimeout(300);
-  await q.fill('#appr-name', '検図者A');
-  const approveDisabled = await q.isDisabled('[data-act="approve"]');
-  const panel5 = (await q.textContent('#panel')) || '';
-  const fb = {
-    stepBlocked: !stepDownloaded && /STEP\) を作れません/.test(stepMsg || ""),
-    stlFallback: /^solid cad_text/.test(stlOld),
-    approveBlocked: approveDisabled && /計算エンジンが使えないため確認できません/.test(panel5),
-  };
-  console.log('kernel unavailable:', JSON.stringify(fb), JSON.stringify({ stepMsg }));
-  if (!fb.stepBlocked || !fb.stlFallback || !fb.approveBlocked) errs.push('計算エンジンが使えないときの挙動が想定と違います');
+  q.on('download', () => { gotFile = true; });
+  for (const id of ['dl-step', 'dl-stl']) { try { await q.click('#' + id, { timeout: 1500 }); } catch (e) { /* 押せない */ } }
+  await q.waitForTimeout(500);
+  const fb = { errShown: /計算エンジン/.test(errMsg) && /使えません/.test(errMsg), noFile: !gotFile };
+  console.log('kernel unavailable:', JSON.stringify(fb), JSON.stringify({ errMsg: errMsg.slice(0, 80) }));
+  if (!fb.errShown || !fb.noFile) errs.push('計算エンジンが使えないときの挙動が想定と違います');
 
   console.log('ERRORS', errs);
   await b.close();

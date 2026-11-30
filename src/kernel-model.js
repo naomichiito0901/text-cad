@@ -1,22 +1,6 @@
-// 立体 (solidsOf の結果) を計算エンジンへ渡す記述に変換し、STEP / STL を作る (メインスレッド側)。
-// 穴の段差 (座ぐり・皿穴・止まり) や長穴の位置は、既存の関数 (holeSteps / slotSeg) で求めた値をそのまま渡す。
-// 図面・干渉チェックと同じ解釈で形状を作るため、穴の形は既存の関数をそのまま使う。
+// 立体 (solidsOf の結果。 features の部品) を計算エンジンへ渡す記述に変換し、STEP / STL を作る (メインスレッド側)。
 function kernelModelOf(solids) {
-  return solids.map((s) => {
-    if (s.kind === 'feat') return { kind: 'feat', name: s.name, inst: s.inst, part: s.partLabel, features: s.features, placement: s.placement };
-    if (s.kind === 'cyl') {
-      return { kind: 'cyl', name: s.name, inst: s.inst, part: s.partLabel, cx: s.cx, cy: s.cy, r: s.r, z0: s.z0, z1: s.z1, ct: s.ct || 0, cb: s.cb || 0, ft: s.ft || 0, fb: s.fb || 0 };
-    }
-    return {
-      kind: 'box', name: s.name, inst: s.inst, part: s.partLabel, x0: s.x0, y0: s.y0, z0: s.z0, x1: s.x1, y1: s.y1, z1: s.z1, cr: s.cr || 0, ct: s.ct || 0, cb: s.cb || 0,
-      holes: s.holes.map((h) => {
-        if (h.tilt) return { tilt: { x: h.x, y: h.y, d: h.d, angle: h.tilt, dir: h.tdir } };
-        const { pts, through } = holeSteps(h, s.z1, s.z0);
-        return { rev: { x: h.x, y: h.y, pts, through } };
-      }),
-      slots: (s.slots || []).map((sl) => ({ cx: sl.cx, cy: sl.cy, w: sl.w, len: sl.len, dir: sl.dir })),
-    };
-  });
+  return solids.map((s) => ({ kind: 'feat', name: s.name, inst: s.inst, part: s.partLabel, features: s.features, placement: s.placement }));
 }
 
 // STEP のヘッダ (FILE_NAME) を、案件の情報に置き換える。 本体 (形状) には触れない
@@ -43,17 +27,16 @@ async function kernelExport(wf, fileName) {
   return { ...out, step: stepHeader(out.step, wf.project, fileName || 'model.step') };
 }
 
-// 出力ボタン用: 計算エンジンが読み込み中なら待つ。
-// 戻り値の engine: 'kernel' (計算エンジン) / 'old' (使えず、oldFn で作った) / 'none' (作れない。 reason に理由)
-async function kernelOrOld(wf, fileName, what, oldFn) {
+// 出力ボタン用: 計算エンジンが読み込み中なら待つ。 作れなければ data: null と、その理由
+async function kernelOrNone(wf, fileName, what) {
   let reason = '';
   if (Kernel.state.phase === 'idle' || Kernel.state.phase === 'loading') {
     try { await Kernel.ready; } catch (e) { /* 失敗は下で扱う */ }
   }
   if (Kernel.state.phase === 'ready') {
-    try { return { data: (await kernelExport(wf, fileName))[what], engine: 'kernel' }; } catch (e) { reason = String((e && e.message) || e); }
+    try { return { data: (await kernelExport(wf, fileName))[what], reason }; } catch (e) { reason = String((e && e.message) || e); }
   } else reason = '計算エンジンを読み込めませんでした。 ページを読み込み直してください';
-  return oldFn ? { data: oldFn(), engine: 'old', reason } : { data: null, engine: 'none', reason };
+  return { data: null, reason };
 }
 
 // 干渉チェック: 部品どうしの共通部分の体積を、計算エンジンで求める (非同期)。

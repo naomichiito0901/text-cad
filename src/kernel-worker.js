@@ -69,32 +69,8 @@ function tiltCutter(t, zTop, zBot) {
     .translate(t.x + t.dir[0] * k, t.y + t.dir[1] * k, zc);
 }
 
-function slotCutter(sl, zTop, zBot) {
-  // 向きが y のときも、x の形を 90 度回して作る (幅 = 半径の 2 倍の矩形を縦長で作ると、長さ 0 の辺ができて失敗する)
-  let d = R.drawRoundedRectangle(sl.len, sl.w, sl.w / 2);
-  if (sl.dir === 'y') d = d.rotate(90);
-  return d.sketchOnPlane('XY', zBot - M).extrude(zTop - zBot + 2 * M).translate(sl.cx, sl.cy, 0);
-}
-
-function makeSolid(m) {
-  if (m.kind === 'feat') return placeShape(evalFeatures(m.features), m.placement); // features の部品 (形は、部品全体で 1 つ)
-  let s;
-  if (m.kind === 'cyl') {
-    s = R.drawCircle(m.r).sketchOnPlane('XY', m.z0).extrude(m.z1 - m.z0).translate(m.cx, m.cy, 0);
-    const top = (e) => e.inPlane('XY', m.z1), bot = (e) => e.inPlane('XY', m.z0);
-    if (m.ft) s = s.fillet(m.ft, top);
-    else if (m.ct) s = s.chamfer(m.ct, top);
-    if (m.fb) s = s.fillet(m.fb, bot);
-    else if (m.cb) s = s.chamfer(m.cb, bot);
-    return s;
-  }
-  const w = m.x1 - m.x0, d = m.y1 - m.y0;
-  s = (m.cr ? R.drawRoundedRectangle(w, d, m.cr) : R.drawRectangle(w, d)).sketchOnPlane('XY', m.z0).extrude(m.z1 - m.z0).translate((m.x0 + m.x1) / 2, (m.y0 + m.y1) / 2, 0);
-  if (m.ct) s = s.chamfer(m.ct, (e) => e.inPlane('XY', m.z1));
-  if (m.cb) s = s.chamfer(m.cb, (e) => e.inPlane('XY', m.z0));
-  for (const h of m.holes) s = s.cut(h.rev ? revCutter(h.rev, m.z1, m.z0) : tiltCutter(h.tilt, m.z1, m.z0));
-  for (const sl of m.slots) s = s.cut(slotCutter(sl, m.z1, m.z0));
-  return s;
+function makeSolid(m) { // features の部品 (形は、部品全体で 1 つ)
+  return placeShape(evalFeatures(m.features), m.placement);
 }
 
 // 部品 (組立では inst が同じ立体のまとまり。単品モードは全体で 1 つ) ごとに、立体を 1 つに融合する。
@@ -648,20 +624,6 @@ const ops = {
     }
     if (withStep) out.step = stepAscii(await exportStepAs(shapes.map((x) => ({ name: x.inst || x.key || 'part', shape: x.shape })), format));
     return out;
-  },
-  // features の形と、今の parts: の形 (model) を、部品ごとに比べる: 指標の一致と、2 つの形の差の体積 (A−B と B−A)
-  async compareFeatures({ model, parts }) {
-    const legacy = fuseParts(model, model.map(makeSolid)), rows = [];
-    const lmap = new Map(legacy.map((p) => [p.key === null ? '_' : p.key, p]));
-    const shapes = featureShapes(parts);
-    for (const x of shapes) {
-      const l = lmap.get(x.inst === null ? '_' : x.inst);
-      if (!l) { rows.push({ inst: x.inst, error: '今の形に対応する部品がありません' }); continue; }
-      const vol = (sh) => { try { return R.measureVolume(sh); } catch (e) { return 0; } };
-      const ab = vol(l.shape.clone().cut(x.shape.clone())), ba = vol(x.shape.clone().cut(l.shape.clone()));
-      rows.push({ inst: x.inst, legacy: measureShape(l.shape), feat: measureShape(x.shape), aMinusB: ab, bMinusA: ba });
-    }
-    return { rows, unmatched: [...lmap.keys()].filter((k) => !shapes.some((x) => (x.inst === null ? '_' : x.inst) === k)) };
   },
   // 立体の記述から、部品ごとに融合した STEP / STL と、部品ごとの体積・表面積・面の数・有効性を返す。
   // format: STEP の形式 (AP242 | AP214)。 融合の前の体積 (volumeBefore) も返す

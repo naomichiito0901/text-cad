@@ -62,7 +62,6 @@ parts = {
     "/*__KERNEL_WORKER__*/": read(root / "src/kernel-worker.js"),
     "/*__JSYAML__*/": read(nm / "js-yaml/dist/js-yaml.min.js"),
     "/*__THREE__*/": read(nm / "three/build/three.min.js"),
-    "/*__JSCAD__*/": read(nm / "@jscad/modeling/dist/jscad-modeling.min.js"),
     "/*__APP__*/": app,
 }
 for key, body in parts.items():
