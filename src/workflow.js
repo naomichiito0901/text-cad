@@ -56,6 +56,18 @@ const PROJECT_FIELDS = [
 /* ---------- 立体の整理 (ワールド座標) ---------- */
 function solidsOf(m) {
   const S = [];
+  if (m.features) { // features の部品: 計算エンジンが求めた外形 (まだ求まっていなければ仮の大きさ) の、1 部品 = 1 つの立体
+    const inst = (m.featInfo && m.featInfo.parts) || [], loc = (m.featInfo && m.featInfo.locals) || [];
+    const mk = (name, instId, fp, pl, bb) => S.push({
+      kind: 'feat', name, inst: instId, features: fp.features, placement: pl ? { rotate: pl.rotate, at: pl.at } : null,
+      x0: bb[0][0], y0: bb[0][1], z0: bb[0][2], x1: bb[1][0], y1: bb[1][1], z1: bb[1][2], holes: [], slots: [], cr: 0, ct: 0, cb: 0,
+    });
+    m.featParts.forEach((fp) => {
+      if (m.single || !fp.placements) { const q = loc.find((x) => x.key === fp.key); mk(fp.key || 'part', undefined, fp, null, q ? q.bbox : [[0, 0, 0], [1, 1, 1]]); return; }
+      fp.placements.forEach((pl) => { const q = inst.find((x) => x.inst === pl.id); mk(pl.id, pl.id, fp, pl, q ? q.bbox : [[0, 0, 0], [1, 1, 1]]); });
+    });
+    return S;
+  }
   m.boxes.forEach((b) => S.push({
     kind: 'box', name: b.name, x0: b.at[0], y0: b.at[1], z0: b.at[2],
     x1: b.at[0] + b.size[0], y1: b.at[1] + b.size[1], z1: b.at[2] + b.size[2],
@@ -180,7 +192,7 @@ function buildDrawing(S, proj, revRows, opts = {}) {
   const zmin = Math.min(...S.map((s) => s.z0)), zmax = Math.max(...S.map((s) => s.z1));
   const W = xmax - xmin, D = ymax - ymin, H = zmax - zmin;
   const boxes = S.filter((s) => s.kind === 'box'), cyls = S.filter((s) => s.kind === 'cyl');
-  const auto = proj.dimensions === 'auto';
+  const auto = proj.dimensions === 'auto' && !opts.noAutoDims; // features の部品は、寸法の自動記入をまだしない (次の段階で対応)
 
   /* 寸法計画 (モデル単位, bbox 原点基準) */
   const uniq = (arr) => {
@@ -306,7 +318,7 @@ function buildDrawing(S, proj, revRows, opts = {}) {
         else { cl(TX(sl.cx), TY(sa[1] - r) - ext, TX(sl.cx), TY(sb[1] + r) + ext); cl(TX(sl.cx - r) - ext, TY(sl.cy), TX(sl.cx + r) + ext, TY(sl.cy)); }
         cl(FX(sl.cx), FY(o.z0) - ext, FX(sl.cx), FY(o.z1) + ext); cl(RX(sl.cy), RZ(o.z0) - ext, RX(sl.cy), RZ(o.z1) + ext);
       });
-    } else {
+    } else if (o.kind === 'cyl') {
       const e = o.r * s + ext;
       cl(TX(o.cx) - e, TY(o.cy), TX(o.cx) + e, TY(o.cy)); cl(TX(o.cx), TY(o.cy) - e, TX(o.cx), TY(o.cy) + e);
       cl(FX(o.cx), FY(o.z0) - ext, FX(o.cx), FY(o.z1) + ext);
@@ -512,7 +524,8 @@ function buildDrawing(S, proj, revRows, opts = {}) {
 
   sheetDecor(prims, { proj, revRows, scaleStr: scaleText(s), asm, labels: { material: '材質', kind: ['投影法', '第三角法'] } });
 
-  if (!auto) T('※ 寸法は未記入です (dimensions: none)', fx, fy - 10, 3.6, { anchor: 'start' });
+  if (opts.noAutoDims) need.clear();
+  if (!auto) T(opts.noAutoDims ? '※ features の部品の寸法は、まだ自動では記入しません (次の段階で対応します)' : '※ 寸法は未記入です (dimensions: none)', fx, fy - 10, 3.6, { anchor: 'start' });
   return { prims, scale: s, fits: fitsSheet, need: [...need], have: [...have], paper: proj.paper, roughness: rough_provided, bbox: { W, D, H }, title: proj.title, drawing_no: proj.drawing_no, state: vw.state };
 }
 

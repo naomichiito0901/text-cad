@@ -256,6 +256,7 @@ const mkExports = (base, project, rules, drawing, extra, bom, scale3d) => [
 ];
 function buildMechWF(spec, scene) {
   const mech = parseMech(spec), project = parseProject(spec), solids = solidsOf(mech);
+  const feat = !!mech.features, featWait = feat && mech.featState !== 'done'; // features の部品は、計算エンジンが形を求めるまで、図面・干渉を「計算中」にする
   const asm = mech.assembly || null;
   // 部品の表示名 (検図の警告や STEP の部品名に使う): 組立は部品の title と配置の id、単品は案件の title
   solids.forEach((o) => {
@@ -264,7 +265,7 @@ function buildMechWF(spec, scene) {
   });
   // 干渉は計算エンジンで調べる (非同期)。 求まるまでは state: 'pending' で、求まったら再描画する
   const ikey = interferenceKey(solids);
-  const interference = interferenceFor(solids, () => { if (wf && wf.ikey === ikey) run(); });
+  const interference = featWait ? { state: 'pending', hits: [], parts: null, floating: [] } : interferenceFor(solids, () => { if (wf && wf.ikey === ikey) run(); });
   const revRows = revRowsOf(project);
   const secs = parseSections(spec, solids);
   const onViews = () => { if (wf && wf.ikey === ikey) run(); };
@@ -273,17 +274,17 @@ function buildMechWF(spec, scene) {
   if (asm) {
     bom = buildBOM(asm);
     const balloons = asm.defs.map((d) => ({ n: d.n, names: solids.filter((o) => asm.insts.some((i) => i.part === d.key && i.id === o.inst)).map((o) => o.name) }));
-    drawings = [{ key: 'asm', label: '組立図', suffix: '_asm', d: buildDrawing(solids, project, revRows, { bom, balloons, cuts: secs, views: viewsFor(solids, onViews) }) }];
+    drawings = [{ key: 'asm', label: '組立図', suffix: '_asm', d: buildDrawing(solids, project, revRows, { bom, balloons, cuts: secs, views: featWait ? { state: 'pending' } : viewsFor(solids, onViews), noAutoDims: feat }) }];
     asm.defs.forEach((def) => {
       const pj = { ...project, title: def.title, material: def.material, drawing_no: def.drawing_no || `${project.drawing_no}-${def.n}` };
-      drawings.push({ key: def.key, label: `部品図 ${def.n}: ${def.title}`, suffix: `_part${def.n}-${def.key}`, d: buildDrawing(solidsOf(def.mech), pj, revRows, { views: viewsFor(solidsOf(def.mech), onViews) }) });
+      drawings.push({ key: def.key, label: `部品図 ${def.n}: ${def.title}`, suffix: `_part${def.n}-${def.key}`, d: buildDrawing(solidsOf(def.mech), pj, revRows, { views: featWait ? { state: 'pending' } : viewsFor(solidsOf(def.mech), onViews), noAutoDims: feat }) });
     });
     mechs = asm.defs.map((d) => d.mech);
   } else {
-    drawings = [{ key: 'main', label: '図面', suffix: '', d: buildDrawing(solids, project, revRows, { cuts: secs, views: viewsFor(solids, onViews) }) }];
+    drawings = [{ key: 'main', label: '図面', suffix: '', d: buildDrawing(solids, project, revRows, { cuts: secs, views: featWait ? { state: 'pending' } : viewsFor(solids, onViews), noAutoDims: feat }) }];
     mechs = [mech];
   }
-  secs.forEach((sec) => drawings.push({ key: `sec${sec.label}`, label: `断面図 ${sec.label}-${sec.label}`, suffix: `_sec${sec.label}`, d: buildSectionDrawing(solids, project, revRows, sec, !!asm, sectionFor(solids, sec, onSection)) }));
+  secs.forEach((sec) => drawings.push({ key: `sec${sec.label}`, label: `断面図 ${sec.label}-${sec.label}`, suffix: `_sec${sec.label}`, d: buildSectionDrawing(solids, project, revRows, sec, !!asm, featWait ? { state: 'pending', groups: [] } : sectionFor(solids, sec, onSection)) }));
   const rules = runChecks({ project, mechs, solids, interference, drawings, asmInfo: asm });
   const meshes = scene.kind === '3d' ? scene.meshes : build3dMech(spec).meshes;
   const hot = new Set();
@@ -310,10 +311,10 @@ function buildMechWF(spec, scene) {
     },
     summaryHTML: () => `${asm ? `<h3>部品表(組立)</h3><table class="grid"><thead><tr><th>品番</th><th>部品名</th><th>材質</th><th>図番</th><th>数量</th></tr></thead><tbody>${bom.map((r) => `<tr><td>${r.no}</td><td>${E(r.title)}</td><td>${r.material ? E(r.material) : '<span class="chip ng">未記入</span>'}</td><td>${E(r.drawing_no || `${project.drawing_no || '?'}-${r.no}`)}</td><td>${r.qty}</td></tr>`).join('')}</tbody></table>
       <p class="muted">配置: ${asm.insts.map((i) => `${E(i.id)}=${E(i.part)}${i.rotate ? ` (${i.rotate}°)` : ''}`).join(' / ')}</p>` : ''}
-      <h3>形状サマリ</h3><p>直方体 ${mech.boxes.length} / 円柱 ${mech.cyls.length} / 穴 ${holes} ／ 外形 ${fmt(d0.bbox.W)} × ${fmt(d0.bbox.D)} × ${fmt(d0.bbox.H)} mm</p>
-      <details id="ft-details" class="ft"${featuresOpen ? ' open' : ''}><summary>features に展開した結果 (読み取り専用)</summary>
+      <h3>形状サマリ</h3><p>${feat ? `features の部品 ${solids.length} 個` : `直方体 ${mech.boxes.length} / 円柱 ${mech.cyls.length} / 穴 ${holes}`} ／ 外形 ${fmt(d0.bbox.W)} × ${fmt(d0.bbox.D)} × ${fmt(d0.bbox.H)} mm</p>
+      ${wf.featuresText ? `<details id="ft-details" class="ft"${featuresOpen ? ' open' : ''}><summary>features に展開した結果 (読み取り専用)</summary>
         <p class="muted">今の入力 (parts:) を features の書き方に直した例です。 書き方の参考にしてください (この内容は、図面・3D 表示には使っていません)。 面の向き: front = 正面図で見える面 (-y 側) / back = +y 側 / right = 右側面図で見える面 (+x 側) / left = -x 側 / top = +z 側 / bottom = -z 側</p>
-        <pre id="ft-text" class="code">${E(wf.featuresText)}</pre><button data-act="copy-features">コピー</button></details>`,
+        <pre id="ft-text" class="code">${E(wf.featuresText)}</pre><button data-act="copy-features">コピー</button></details>` : ''}`,
     exports: mkExports(base, project, rules, d0, [
       { id: 'step', label: '3D STEP', name: `${base}_model.step`, mime: 'model/step', kernel: 'step', data: null }, // STEP は計算エンジンだけで作る
       { id: 'stl', label: '3D STL', name: `${base}_model.stl`, mime: 'model/stl', kernel: 'stl', data: () => toSTL(meshes) },
@@ -782,6 +783,7 @@ Kernel.onStatus((st) => {
   el.title = st.detail || (st.phase === 'ready' ? 'OpenCascade (WASM) が使えます' : '');
 });
 setTimeout(() => Kernel.start().catch(() => {}), 0); // 先に画面を描いてから読み込みを始める
+featuresHook = () => run(); // features の形が求まったら、画面を描き直す
 window.__cad = {
   get lastCopied() { return lastCopied; },
   kernel: Kernel,

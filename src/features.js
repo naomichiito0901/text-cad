@@ -245,6 +245,7 @@ function featuresYAML(items, indent) {
 }
 /* 展開した features の全体 (読み取り専用の表示用)。 単品は features:、組立は components.<部品>.features: */
 function expandedText(mech) {
+  if (mech.features) return ''; // features で書かれた入力は、展開するものがない
   if (mech.assembly) {
     const lines = ['components:'];
     mech.assembly.defs.forEach((def) => {
@@ -264,4 +265,44 @@ function featureParts(mech) {
     }));
   }
   return [{ key: null, features: parseFeatures(expandMech(mech).filter((x) => !x.comment), 'features'), placements: null }];
+}
+
+/* ---- features: で書かれた入力 (単品: features: / 組立: components.<部品>.features:) を、部品の一覧にする ----
+   戻り値は parseMech の結果の仲間: { features: true, boxes: [], cyls: [], featParts, featInfo, featState, assembly }
+   featParts: 計算エンジンへ渡す [{ key, features (正規化済み), placements ([{id, rotate, at}] 組立の配置。単品は null) }] */
+function parseFeatureMech(spec) {
+  let defs = null, insts = null, featParts;
+  if (spec.components !== undefined || spec.assembly !== undefined) {
+    if (spec.parts !== undefined || spec.features !== undefined) fail('組立 (components) と、最上位の parts: / features: は同時に書けません');
+    const comps = spec.components;
+    if (!isObj(comps) || !Object.keys(comps).length) fail('components: は「部品キー: {title, material, features}」の形式で書いてください');
+    const hasParts = Object.values(comps).some((c) => isObj(c) && c.parts !== undefined);
+    if (hasParts) fail('組立では、すべての部品を parts: か features: のどちらかにそろえてください (parts: と features: の部品は、まだ 1 つの組立に混ぜられません)');
+    defs = new Map();
+    Object.keys(comps).forEach((key, i) => {
+      const c = comps[key];
+      if (!isObj(c) || !Array.isArray(c.features)) fail(`components の「${key}」に features: の一覧が必要です`);
+      defs.set(key, { key, n: i + 1, title: sstr(c.title) || key, material: sstr(c.material), drawing_no: sstr(c.drawing_no), features: parseFeatures(c.features, `components.${key}.features`) });
+    });
+    insts = parseInsts(spec, defs);
+    featParts = [...defs.values()].map((d) => ({ key: d.key, features: d.features, placements: insts.filter((i) => i.part === d.key).map((i) => ({ id: i.id, rotate: i.rotate, at: i.at })) }));
+  } else {
+    if (spec.parts !== undefined) fail('parts: と features: は同時に書けません');
+    featParts = [{ key: null, features: parseFeatures(spec.features, 'features'), placements: null }];
+  }
+  const entry = featureInfoFor(featParts); // 計算エンジンで形を求める (非同期)。 求まるまでは featState: 'pending'
+  if (entry.state === 'error') fail(entry.error);
+  if (entry.state === 'unavailable') fail('features の形は、計算エンジンで作ります。 計算エンジンを読み込めなかったため、使えません (ページを読み込み直してください。 Web 版を file:// で開いている場合は、オフライン版を使ってください)');
+  const info = entry.state === 'done' ? entry.info : null;
+  const mech = { features: true, boxes: [], cyls: [], featParts, featInfo: info, featState: entry.state };
+  if (defs) {
+    mech.assembly = {
+      defs: [...defs.values()].map((d) => ({
+        key: d.key, n: d.n, title: d.title, material: d.material, drawing_no: d.drawing_no,
+        mech: { features: true, boxes: [], cyls: [], featParts: [{ key: d.key, features: d.features, placements: null }], featInfo: info, featState: entry.state, single: true },
+      })),
+      insts,
+    };
+  }
+  return mech;
 }
