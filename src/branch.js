@@ -47,13 +47,14 @@ function branchNameError(repo, name) {
   return '';
 }
 // 今のブランチに版を足す (変更理由は必須。 内容が先頭の版と同じなら足さない)。 足した版を返す
-function repoCommit(repo, text, reason, author, at, extraParents = []) {
+function repoCommit(repo, text, reason, author, at, extraParents = [], extra = null) {
   const why = String(reason || '').trim();
   if (!why) throw new Error('変更理由を入れてください');
   if (!extraParents.length && !repoDirty(repo, text)) throw new Error('変更がありません (先頭の版と同じ内容です)');
   const parents = [repo.branches[repo.current], ...extraParents];
   const id = repoCommitId(parents, text, why, at, repo.order.length);
   repo.commits[id] = { id, parents, text, reason: why, author: author || '', at };
+  if (extra && extra.verify) repo.commits[id].verify = extra.verify; // マージ後の検証の結果 (4-4)
   repo.order.push(id);
   repo.branches[repo.current] = id;
   if (author) repo.author = author;
@@ -243,4 +244,28 @@ function specChanges(a, b) {
 function lineDiffStat(aText, bText) {
   const a = aText.split('\n'), b = bText.split('\n'), h = diffHunks(a, b);
   return { added: h.reduce((t, x) => t + (x.b1 - x.b0), 0), removed: h.reduce((t, x) => t + (x.a1 - x.a0), 0) };
+}
+
+/* ---------- 4-4: 改訂内容への連携と、平文の書き出し ---------- */
+// ブランチの履歴から、印 (mark = 前回の改訂のときの先頭の版) より新しい版の変更理由 (古い順)。 最初の版は含めない
+function repoReasonsSince(repo, name, mark) {
+  const log = repoLog(repo, name), out = [];
+  for (const c of log) { if (c.id === mark) break; if (c.parents.length) out.push(c.reason); }
+  return out.reverse();
+}
+const safeFile = (n) => String(n).replace(/[\\/:*?"<>|\s]+/g, '_');
+// 書き出すファイル (平文): branches/<名前>.yaml (各ブランチの先頭)・commits/<id>.yaml (全部の版)・repo.json (版のつながりと理由。 YAML 本文なし)・CHANGES.md (履歴)
+function repoExportFiles(repo) {
+  const files = [];
+  Object.keys(repo.branches).forEach((n) => files.push({ name: `branches/${safeFile(n)}.yaml`, data: repo.commits[repo.branches[n]].text }));
+  repo.order.forEach((id) => files.push({ name: `commits/${id}.yaml`, data: repo.commits[id].text }));
+  files.push({ name: 'repo.json', data: JSON.stringify({ v: repo.v, current: repo.current, branches: repo.branches, commits: repo.order.map((id) => { const c = repo.commits[id]; return { id, parents: c.parents, reason: c.reason, author: c.author, at: c.at, verify: c.verify || undefined }; }) }, null, 2) });
+  const md = ['# 変更の履歴', '', `ブランチ: ${Object.keys(repo.branches).map((n) => `${n} (${repo.branches[n]})`).join(' / ')}`, ''];
+  Object.keys(repo.branches).forEach((n) => {
+    md.push(`## ${n}`, '');
+    repoLog(repo, n).forEach((c) => md.push(`- \`${c.id}\` ${String(c.at).replace('T', ' ').slice(0, 16)} ${c.author ? `[${c.author}] ` : ''}${c.reason}${c.parents.length > 1 ? ' (マージ)' : ''}${c.verify ? ` — 形の検証: ${c.verify.shape}${c.verify.errors !== undefined ? ` / 検図 エラー ${c.verify.errors} 警告 ${c.verify.warns}` : ''}` : ''}`));
+    md.push('');
+  });
+  files.push({ name: 'CHANGES.md', data: md.join('\n') });
+  return files;
 }

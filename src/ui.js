@@ -513,7 +513,8 @@ function panel6() {
   <h3>改訂する(次の版へ)</h3>
   <p class="muted">納品後に変更が必要になったら、改訂内容を書いて「改訂」を押します。版が ${E(nextRev(P.rev))} に上がり、承認は取り消されます。改訂内容は図面の改訂欄に入ります。</p>
   <div class="actions"><input id="rev-note" type="text" placeholder="改訂内容 (${E(wf.revHint)})" ${d ? '' : 'disabled'}>
-  <button data-act="revise" ${d && !changed ? '' : 'disabled'}>改訂 (→ ${E(nextRev(P.rev))})</button></div>
+  <button data-act="revise" ${d && !changed ? '' : 'disabled'}>改訂 (→ ${E(nextRev(P.rev))})</button>
+  ${store.repos[slot] ? '<button data-act="rev-from-br" id="rev-from-br" title="前回の改訂のあとに main へ保存した版の、変更理由を入れます">ブランチの変更理由から入れる</button>' : ''}</div>
   ${d ? '' : '<p class="muted">※ 最初の納品後に改訂できます。</p>'}`;
 }
 const nameBase = () => baseOf(wf.project);
@@ -711,7 +712,7 @@ panel.addEventListener('click', async (e) => {
     setTimeout(() => { t.textContent = 'コピー'; }, 2000);
     return;
   }
-  if ((act === 'approve' || act === 'zip') && offMain()) { setError(`ブランチ「${offMain()}」の途中です。 承認・改訂 (納品) は main で行います`); return; }
+  if ((act === 'approve' || act === 'zip' || act === 'revise') && offMain()) { setError(`ブランチ「${offMain()}」の途中です。 承認・改訂 (納品) は main で行います`); return; }
   if (act === 'approve') {
     const by = ($('appr-name').value || '').trim();
     if (!by) { $('appr-name').focus(); flash = ''; setError('検図者の氏名を入力してください'); return; }
@@ -750,10 +751,15 @@ panel.addEventListener('click', async (e) => {
     saveBlob(`${base}.zip`, makeZip(files));
     flash = `${files.length} ファイルを書き出しました`;
     present();
+  } else if (act === 'rev-from-br') {
+    const rr = store.repos[slot], rs = rr ? repoReasonsSince(rr, MAIN_BRANCH, rr.reviseMark) : [];
+    if (!rs.length) { setError('前回の改訂のあとに、main へ保存した版の変更理由がありません'); return; }
+    setError(''); $('rev-note').value = rs.join(' / ');
   } else if (act === 'revise') {
     const note = ($('rev-note').value || '').trim();
     if (!note) { $('rev-note').focus(); setError('改訂内容を入力してください'); return; }
     setError('');
+    { const rr = store.repos[slot]; if (rr) rr.reviseMark = rr.branches[MAIN_BRANCH]; } // 次の「変更理由から入れる」は、ここから後の版
     const nr = nextRev(P.rev);
     let txt = ed.value;
     if (/^[ \t]+rev:[ \t]*.*$/m.test(txt)) txt = txt.replace(/^([ \t]+)rev:[ \t]*.*$/m, `$1rev: ${nr}`);
@@ -822,17 +828,18 @@ function brRender() {
   const names = Object.keys(r.branches), confs = findConflicts(ed.value);
   brBody.innerHTML = `
     <div class="br-row">今のブランチ: <span class="br-cur" id="br-cur">${E(r.current)}</span> / 先頭の版: <code>${E(head.id)}</code>「${E(head.reason)}」 ${dirty ? '<span class="chip warn" id="br-dirty">未保存の変更あり</span>' : '<span class="chip ok" id="br-clean">変更なし</span>'}</div>
-    ${r.merging ? `<div class="br-row" id="br-merging"><b>マージ中</b>: ブランチ「${E(r.merging.name)}」を「${E(r.current)}」に取り込んでいます。 ${confs.length ? `<span class="chip ng" id="br-nconf">競合 ${confs.length} 件が未解決</span>` : '<span class="chip ok" id="br-noconf">競合なし</span>'} <button data-bact="abort">マージをやめる</button></div>${confs.map((c, i) => `<div class="br-conf" data-ci="${i}"><div><b>競合 ${i + 1}</b> (入力欄の ${c.from + 1}〜${c.to + 1} 行目)</div><div class="br-cols"><pre>自分 (${E(r.current)})\n${E(c.ours.join('\n'))}</pre><pre>共通の祖先\n${E(c.base.join('\n'))}</pre><pre>相手 (${E(r.merging.name)})\n${E(c.theirs.join('\n'))}</pre></div><div class="br-row"><button data-bact="resolve" data-i="${i}" data-how="ours">自分の側にする</button><button data-bact="resolve" data-i="${i}" data-how="theirs">相手の側にする</button><button data-bact="resolve" data-i="${i}" data-how="both">両方 (自分→相手)</button><button data-bact="resolve" data-i="${i}" data-how="both-rev">両方 (相手→自分)</button></div></div>`).join('')}<p class="muted">入力欄の YAML を直接直しても解決できます (<code>&lt;&lt;&lt;&lt;&lt;&lt;&lt;</code> から <code>&gt;&gt;&gt;&gt;&gt;&gt;&gt;</code> の目印の行をすべて消す)。</p>` : ''}
+    ${r.merging ? `<div class="br-row" id="br-merging"><b>マージ中</b>: ブランチ「${E(r.merging.name)}」を「${E(r.current)}」に取り込んでいます。 ${confs.length ? `<span class="chip ng" id="br-nconf">競合 ${confs.length} 件が未解決</span>` : '<span class="chip ok" id="br-noconf">競合なし</span>'} <button data-bact="abort">マージをやめる</button></div><div id="br-verify" class="br-row"></div>${confs.map((c, i) => `<div class="br-conf" data-ci="${i}"><div><b>競合 ${i + 1}</b> (入力欄の ${c.from + 1}〜${c.to + 1} 行目)</div><div class="br-cols"><pre>自分 (${E(r.current)})\n${E(c.ours.join('\n'))}</pre><pre>共通の祖先\n${E(c.base.join('\n'))}</pre><pre>相手 (${E(r.merging.name)})\n${E(c.theirs.join('\n'))}</pre></div><div class="br-row"><button data-bact="resolve" data-i="${i}" data-how="ours">自分の側にする</button><button data-bact="resolve" data-i="${i}" data-how="theirs">相手の側にする</button><button data-bact="resolve" data-i="${i}" data-how="both">両方 (自分→相手)</button><button data-bact="resolve" data-i="${i}" data-how="both-rev">両方 (相手→自分)</button></div></div>`).join('')}<p class="muted">入力欄の YAML を直接直しても解決できます (<code>&lt;&lt;&lt;&lt;&lt;&lt;&lt;</code> から <code>&gt;&gt;&gt;&gt;&gt;&gt;&gt;</code> の目印の行をすべて消す)。</p>` : ''}
     <h3>${r.merging ? 'マージを確定 (コミット)' : '版を保存 (コミット)'}</h3>
     <div class="br-row"><input id="br-reason" type="text" size="44" placeholder="変更理由 (必須。 例: M6 ボルトとの干渉回避のため穴径を 7.0 に)" value="${r.merging ? E(`ブランチ「${r.merging.name}」をマージ`) : ''}"><input id="br-author" type="text" size="12" placeholder="作成者" value="${E(r.author || '')}"><button id="br-commit" class="primary" ${(dirty || r.merging) && !confs.length ? '' : 'disabled'}>${r.merging ? 'マージを確定' : '版を保存'}</button></div>
     <h3>ブランチ</h3>
     <table id="br-list"><tr><th>名前</th><th>先頭の版</th><th></th></tr>${names.map((n) => { const c = repoHead(r, n); return `<tr data-br="${E(n)}"><td>${n === r.current ? '● ' : ''}${E(n)}</td><td><code>${E(c.id)}</code> ${E(c.reason)} <span class="muted">(${short(c.at)})</span></td><td>${n === r.current ? '' : `<button data-bact="switch" data-name="${E(n)}">切り替える</button> ${r.merging ? '' : `<button data-bact="merge" data-name="${E(n)}">このブランチを取り込む (マージ)</button> `}<button data-bact="diffb" data-name="${E(n)}" title="今の入力欄の内容 → このブランチの先頭">差分</button> `}${n === MAIN_BRANCH || n === r.current ? '' : `<button data-bact="delete" data-name="${E(n)}">削除</button>`}</td></tr>`; }).join('')}</table>
     <div class="br-row"><label class="chk"><input id="br-discard" type="checkbox"> 未保存の変更を捨てて切り替える</label></div>
-    <div class="br-row"><input id="br-new" type="text" size="20" placeholder="新しいブランチ名"><button id="br-create">今の版から作る</button></div>
+    <div class="br-row"><input id="br-new" type="text" size="20" placeholder="新しいブランチ名"><button id="br-create">今の版から作る</button> <button id="br-export" title="各ブランチの先頭・全部の版・履歴 (CHANGES.md) を平文のファイルで書き出す">ブランチを書き出す (zip)</button></div>
     <div id="br-diff"></div>
     <h3>履歴 (${E(r.current)})</h3>
-    <table id="br-log"><tr><th>版</th><th>日時</th><th>変更理由</th><th>作成者</th><th></th></tr>${repoLog(r).map((c) => `<tr><td><code>${E(c.id)}</code>${c.parents.length > 1 ? ' <span class="chip">マージ</span>' : ''}</td><td>${short(c.at)}</td><td>${E(c.reason)}</td><td>${E(c.author || '')}</td><td><button data-bact="diff" data-id="${E(c.id)}" title="この版 → 今の入力欄の内容">この版との差分</button> <button data-bact="from" data-id="${E(c.id)}">この版から新しいブランチ</button></td></tr>`).join('')}</table>`;
+    <table id="br-log"><tr><th>版</th><th>日時</th><th>変更理由</th><th>作成者</th><th></th></tr>${repoLog(r).map((c) => `<tr><td><code>${E(c.id)}</code>${c.parents.length > 1 ? ' <span class="chip">マージ</span>' : ''}</td><td>${short(c.at)}</td><td>${E(c.reason)}${c.verify ? ` <span class="muted">(形の検証: ${E(c.verify.shape)}${c.verify.errors !== undefined ? ` / 検図 エラー ${c.verify.errors}・警告 ${c.verify.warns}` : ''})</span>` : ''}</td><td>${E(c.author || '')}</td><td><button data-bact="diff" data-id="${E(c.id)}" title="この版 → 今の入力欄の内容">この版との差分</button> <button data-bact="from" data-id="${E(c.id)}">この版から新しいブランチ</button></td></tr>`).join('')}</table>`;
   brLabel();
+  if (r.merging && !confs.length) brVerify();
 }
 /* 版の比較 (4-3): どの項目が変わったか (YAML) と、形の差 (計算エンジンの A−B・B−A。 機械部品のみ) */
 let lastDiff = null;
@@ -868,6 +875,36 @@ function brShow3d() {
   brDlg.close(); fitNext = true;
   if (view3d(meshes, 'diff3d:' + Date.now())) statusEl.textContent = '3D 差分: 灰=共通 / 赤=除去 (もとにあって無くなった) / 緑=追加 — 入力欄を編集するか、工程のボタンを押すと通常の表示に戻ります';
 }
+/* マージ後の検証 (4-4): 形 (期待される形との比較) と、検図 (エラー・警告の数) */
+async function brVerify() {
+  const r = repoOf();
+  if (!r || !r.merging) return;
+  const box = $('br-verify'), mg = r.merging, merged = ed.value;
+  if (box) box.innerHTML = '<span class="muted">マージ後の検証中…</span>';
+  const res = { shape: 'skipped', diff: 0, parts: [], errors: undefined, warns: undefined, at: new Date().toISOString() };
+  for (let i = 0; i < 400 && wf && wf.drawings && wf.drawings.some((x) => x.d.state === 'pending'); i++) await new Promise((q) => setTimeout(q, 30));
+  if (wf && !errBox.textContent) { res.errors = errorsOf().length; res.warns = warnsOf().length; }
+  try {
+    if (slot !== 'mechanical') res.note = '形の検証は機械部品のみ';
+    else if (Kernel.state.phase !== 'ready') res.note = '計算エンジンが使えないため、形は検証していません';
+    else if (errBox.textContent) { res.shape = 'error'; res.note = 'YAML にエラーがあるため、形は検証できません'; }
+    else {
+      const baseId = repoMergeBase(r, r.branches[r.current], mg.theirs), spec = (t) => jsyaml.load(t);
+      const v = await Kernel.call('verifyMerge', { base: modelOfSpec(spec(r.commits[baseId].text)), ours: modelOfSpec(spec(repoHead(r).text)), theirs: modelOfSpec(spec(r.commits[mg.theirs].text)), merged: modelOfSpec(spec(merged)) });
+      res.parts = v.parts; res.diff = v.parts.reduce((t, x) => t + x.diff, 0);
+      res.shape = v.parts.every((x) => x.ok && x.valid) ? 'ok' : 'mismatch';
+    }
+  } catch (err) { res.shape = 'error'; res.note = String(err.message || err); }
+  if (!repoOf() || !repoOf().merging || ed.value !== merged) return; // 検証の間に、編集や中止があった
+  mg.verify = { shape: res.shape, diff: res.diff, errors: res.errors, warns: res.warns, at: res.at };
+  persist();
+  const box2 = $('br-verify');
+  if (!box2) return;
+  const chip = res.shape === 'ok' ? '<span class="chip ok" id="br-vshape">形の検証: 一致</span>' : res.shape === 'mismatch' ? '<span class="chip ng" id="br-vshape">形の検証: 不一致 (意味上の衝突の疑い)</span>' : `<span class="chip warn" id="br-vshape">形の検証: ${res.shape === 'error' ? 'できません' : '省略'}</span>`;
+  box2.innerHTML = `${chip} ${res.errors !== undefined ? `<span class="chip ${res.errors ? 'ng' : 'ok'}" id="br-vrules">検図: エラー ${res.errors} / 警告 ${res.warns}</span>` : ''} ${res.note ? `<span class="muted">${E(res.note)}</span>` : ''}
+    ${res.parts.length ? `<table id="br-vparts"><tr><th>部品</th><th>期待される体積</th><th>マージ結果</th><th>形の差 (mm³)</th><th>判定</th></tr>${res.parts.map((x) => `<tr><td>${E(x.name)}</td><td>${x.expected === null ? '—' : fv(x.expected)}</td><td>${fv(x.merged)}</td><td>${x.kind === 'structure' ? '—' : fv(x.diff)}</td><td>${x.ok && x.valid ? '一致' : `不一致${x.valid ? '' : ' (形が不正)'}${x.note ? ' ' + E(x.note) : ''}`}</td></tr>`).join('')}</table>` : ''}
+    ${res.shape === 'mismatch' ? '<p class="warn-text">文章としては衝突していませんが、形の上では 2 つの変更が独立ではありません。 「差分」の 3D 表示で確かめてから確定してください (確定はできます。 結果は版の記録に残ります)。</p>' : ''}`;
+}
 function brLoad(text) { ed.value = text; texts[slot] = text; fitNext = true; step = 1; setError(''); run(); persist(); }
 brDlg.addEventListener('click', (e) => {
   const t = e.target.closest('button');
@@ -877,7 +914,7 @@ brDlg.addEventListener('click', (e) => {
     const r = brEnsure();
     if (t.id === 'br-commit') {
       if (findConflicts(ed.value).length) throw new Error('競合が残っています。 解決してから確定してください');
-      repoCommit(r, ed.value, $('br-reason').value, ($('br-author').value || '').trim(), new Date().toISOString(), r.merging ? [r.branches[r.merging.name] || r.merging.theirs] : []);
+      repoCommit(r, ed.value, $('br-reason').value, ($('br-author').value || '').trim(), new Date().toISOString(), r.merging ? [r.branches[r.merging.name] || r.merging.theirs] : [], r.merging && r.merging.verify ? { verify: r.merging.verify } : null);
       r.merging = null; texts[slot] = ed.value; persist();
     } else if (t.id === 'br-create') {
       if (r.merging) throw new Error('マージ中です。 確定するか、マージをやめてからブランチを作ってください');
@@ -894,6 +931,8 @@ brDlg.addEventListener('click', (e) => {
       brShowDiff(fromYaml ? cm.text : ed.value, fromYaml ? ed.value : cm.text, fromYaml ? `版 ${cm.id} → 今の入力欄` : `今の入力欄 → ブランチ「${t.dataset.name}」の先頭`);
       return;
     } else if (t.dataset.bact === 'diff3d') { brShow3d(); return;
+    } else if (t.id === 'br-export') {
+      saveBlob(`${nameBase()}_branches.zip`, makeZip(repoExportFiles(r))); return;
     } else if (t.dataset.bact === 'resolve') {
       brLoad(resolveConflict(ed.value, +t.dataset.i, t.dataset.how));
     } else if (t.dataset.bact === 'abort') {
@@ -920,7 +959,7 @@ brLabel();
 window.__cad = {
   get lastCopied() { return lastCopied; },
   kernel: Kernel,
-  get repos() { return store.repos; }, repoApi: { repoInit, repoCommit, repoCreateBranch, modelOfText: (t) => modelOfSpec(jsyaml.load(t)), specChanges, featureItems, lineDiffStat, diff3Merge, mergeMarked, findConflicts, resolveConflict, repoMergePlan, repoMergeBase, repoCheckout, repoDeleteBranch, repoLog, repoHead, repoDirty, repoAncestors, repoValid, branchNameError },
+  get repos() { return store.repos; }, repoApi: { repoReasonsSince, repoExportFiles, repoInit, repoCommit, repoCreateBranch, modelOfText: (t) => modelOfSpec(jsyaml.load(t)), specChanges, featureItems, lineDiffStat, diff3Merge, mergeMarked, findConflicts, resolveConflict, repoMergePlan, repoMergeBase, repoCheckout, repoDeleteBranch, repoLog, repoHead, repoDirty, repoAncestors, repoValid, branchNameError },
   run, goStep, kernelExport, interferenceFor, floatingParts,
   // 干渉の計算が終わるまで待つ (テスト用)
   settled: async () => { for (let i = 0; i < 2000 && wf && ((wf.interference && wf.interference.state === 'pending') || (wf.drawings && wf.drawings.some((x) => x.d.state === 'pending'))); i++) await new Promise((r) => setTimeout(r, 30)); }, kernelModelOf, get cur() { return cur; }, get wf() { return wf; }, store, toDXF, toDXFText, dxfUnencodable, dxfSjisText, DXF_FORMATS, toSTL, makeZip, sheetSVG,
