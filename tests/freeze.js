@@ -49,7 +49,7 @@ function firstDiff(a, b, tol) { // 食い違う最初の行 (報告用)
       const r = await A.kernelExport(wf, 'f.step');
       return {
         parts: r.parts.map((q) => ({ name: q.name, solids: q.solids, volume: q.volume, volumeBefore: q.volumeBefore, area: q.area, faces: q.faces, valid: q.valid })),
-        drawings: wf.drawings.map((dw) => ({ key: dw.key, state: dw.d.state, scale: dw.d.scale, need: dw.d.need, have: dw.d.have, bbox: dw.d.bbox, dxf: norm(A.toDXF(dw.d.prims)), svg: norm(A.sheetSVG(dw.d)) })),
+        drawings: wf.drawings.map((dw) => ({ key: dw.key, state: dw.d.state, scale: dw.d.scale, need: dw.d.need, have: dw.d.have, bbox: dw.d.bbox, dxf: norm(A.toDXFText(dw.d.prims)), svg: norm(A.sheetSVG(dw.d)) })),
       };
     });
   }

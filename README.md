@@ -141,6 +141,7 @@ features の 3 番目 (chamfer): edges で選ばれた辺が 4 本です (expect
 - 正解の値は、アプリの計算エンジンを使わず、**解析式**で求めています (`tools/verify-pack/expected.py`。式は `tests/theory.py`)。
 - 自動の確認 (`tests/validate9.py`): 同じパックを、OpenCascade (STEP の体積・表面積・外形・立体の数・スキーマ)、ezdxf (DXF の読み込み・用紙・文字)、ifcopenshell (IFC の個数・室の床面積) で読み直し、正解の値と照合します。
 - **FreeCAD 1.1.4 (macOS) での確認で分かったこと** (人の確認): STEP・IFC の体積・面積・外形・個数は、すべて期待値どおり。 一方、FreeCAD は (1) STEP の日本語 (`\X2\…\X0\`) を戻さず、(2) IFC を IfcProject 1 個のオブジェクト (名前 = 案件名) として開き、(3) DXF の文字は設定「テキストと寸法をインポート」が OFF だと出さず、日本語は日本語対応フォントを選ばないと空白になり、R12 の `\U+XXXX` は戻しません。 これに合わせ、STEP の部品名は「ASCII の識別名 + 日本語名」(`A1_plate ベースプレート (A1)`)、IFC の要素名は「外壁 南」「間仕切り 1」「D1」「W1」(ObjectType・Description・Tag つき) にし、手順書を FreeCAD 中心に書き直しました。
+- **DXF の形式 (`project: dxf_format`)**: 標準は **R2010** (AC1024、UTF-8。日本語はそのまま文字で書く。FreeCAD ではフォントを日本語対応 (例: Hiragino Sans) にすれば読める)。 **R12** (AC1009、旧 CAD 互換。日本語環境向け) は、`$DWGCODEPAGE ANSI_932` で **Shift_JIS (cp932)** で書き、`\U+XXXX` は使いません (FreeCAD は戻さないため)。 Shift_JIS に無い `—` `〜` `−` などは、`―` `～` `－` に置き換え、それでも書けない文字は `?` にして、検図 **W25** で警告します。 形式を変えると、承認は失効します。 パックには、どちらの形式も入っています (`*.dxf` = R2010、`*_R12.dxf` = R12)。 `tests/validate9.py` が、ezdxf で両方を読み直して、全文字が元に戻ることを確かめます。
 - 作り方: `python3 build.py` のあとで `node tools/verify-pack/make.js <出力フォルダ>` → `python3 tools/verify-pack/zip.py <出力フォルダ> <zip>`。 ケースは `tools/verify-pack/cases.js`、手順書の文章は `tools/verify-pack/procedure.js`。
 - **FreeCAD・LibreCAD での目視の確認は、人が手順書に沿って行います**(このリポジトリの CI には FreeCAD・LibreCAD が入っていないため)。結果は手順書の「結果の記録」に書いて知らせてください。
 
@@ -246,6 +247,7 @@ done
 | test27.js | features の面と辺の選び方: 6 つの向きの面への穴 (止まり・貫通・座ぐり)、複数の高さにある面 (which・{normal, z})、辺の except・of の複数・expect、多角形の辺の名前 (側面)、選べなかったときのエラー表示 (候補つき)、寸法を 5 通りに変えても同じ指定で体積が理論値と一致 |
 | test28.js | features の入力が、3D 表示・STEP の体積(理論値)・断面積(理論値)・干渉の体積(理論値)・検図・承認・納品 zip・承認の失効・組立(部品表・部品図)につながること。**今の `parts:` を features に書き換えた入力が、24 ケースすべてで、STEP(部品ごとの体積・表面積・面・立体)・干渉・三面図の線の長さが同じ**になること。書き方・形の誤りのエラー表示、計算エンジンがないときの案内 |
 | test29.js | features の寸法の自動記入: 今の `parts:` 24 例を features に書き換えた入力の図面(33 枚)が、凍結した DXF・SVG と同じ。 polyline の全体寸法と警告 W24、`dim:` の追加寸法とエラー |
+| test31.js | DXF の形式 (dxf_format: R2010 / R12): 指定・エラー・承認の失効、R2010 は UTF-8、R12 は $DWGCODEPAGE ANSI_932 の Shift_JIS (\\U+ なし)、「—」などの置き換え、書けない文字の W25 警告、ダウンロードしたファイルの中身 |
 | test30.js | features の revolve (体積・表面積・外形・段付き軸・angle・center・溝 (cut)・エラー) と pattern (linear / circular の位置・向き・手で書いた穴との一致・cut・エラー)、図面・STEP への接続 |
 | validate8.py | test26 の features の形の STEP を OpenCascade で読み直し、立体の数・体積・表面積が今の経路と一致し、理論式(validate6 と同じ)とも一致することを確認 |
 | validate9.py | 実 CAD での確認用パック (tools/verify-pack/make.js が作ったもの) を、OpenCascade・ezdxf・ifcopenshell で読み直し、解析式の正解の値と照合する (STEP の体積・表面積・外形・立体の数・スキーマ、DXF の用紙・文字・audit、IFC の個数・室の面積、手順書の数字) |

@@ -73,7 +73,7 @@ const { head, interference } = require('./cases');
   for (const [k, btn] of [['サンプル', null], ['組立', '#load-asm'], ['形状', '#load-feat'], ['穴', '#load-holes']]) {
     if (btn) await p.click(btn); else await p.click('#reset-text');
     await p.waitForTimeout(1000);
-    const r = await p.evaluate(() => window.__cad.wf.drawings.filter((x) => !x.key.startsWith('sec')).map((dw) => ({ label: dw.label, state: dw.d.state, out: dw.d.prims.filter((q) => q.layer === 'OUTLINE').length, hid: dw.d.prims.filter((q) => q.layer === 'HIDDEN').length, dxf: window.__cad.toDXF(dw.d.prims) })));
+    const r = await p.evaluate(() => window.__cad.wf.drawings.filter((x) => !x.key.startsWith('sec')).map((dw) => ({ label: dw.label, state: dw.d.state, out: dw.d.prims.filter((q) => q.layer === 'OUTLINE').length, hid: dw.d.prims.filter((q) => q.layer === 'HIDDEN').length, dxf: window.__cad.toDXFText(dw.d.prims) })));
     check(`${k}: 図面 ${r.length} 枚に実線が描かれる`, r.length >= 1 && r.every((x) => x.state === 'done' && x.out >= 8), JSON.stringify(r.map((x) => [x.out, x.hid])));
     check(`${k}: 破線の層 (HIDDEN) が DXF に出る`, r.some((x) => x.hid > 0 && /HIDDEN/.test(x.dxf.slice(x.dxf.indexOf('ENTITIES')))));
   }

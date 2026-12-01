@@ -415,6 +415,7 @@ function runArchChecks(ctx) {
   a.walls.forEach((w) => w.open.filter((o) => o.kind === 'door' && o.width < 750).forEach((o) => narrow.push(`${o.key} (${nf(o.width)})`)));
   add('W13', '扉の幅が 750 mm 以上', 'warn', !narrow.length, narrow.join('、'));
   add('W14', '扉の開き領域が壁・他の扉と干渉しない', 'warn', !an.swingHits.length, an.swingHits.map((h) => `${h.door}${h.mark ? `(${h.mark})` : ''} × ${h.with}`).join(' / '));
+  addDxfRule(add, P, drawings);
   add('W15', '天井高(壁の高さ)が 2100 mm 以上', 'warn', a.H >= 2100, `height ${nf(a.H)} mm`);
   add('W17', '壁厚が 100 mm 以上', 'warn', a.walls.every((w) => w.t >= 100), a.walls.map((w, i) => (w.t < 100 ? `壁${i + 1} (${nf(w.t)})` : '')).filter(Boolean).join('、'));
   const dark = an.rooms.filter((r) => r.enclosed && isHabitable(r.name) && r.lighting < 1 / 7);

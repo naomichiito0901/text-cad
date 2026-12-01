@@ -637,43 +637,161 @@ function buildScene(spec) {
 /* =====================================================================
  * 出力: DXF / SVG / STL
  * ===================================================================== */
-function dxfStr(s) {
-  return String(s).replace(/[^\x20-\x7e]/g, (c) => '\\U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0'));
+/* DXF の形式: R2010 (AC1024、UTF-8。標準) / R12 (AC1009、$DWGCODEPAGE ANSI_932 の Shift_JIS。 旧 CAD 互換 (日本語環境向け))。
+ * R12 では \U+XXXX を使わない (FreeCAD は \U+ を文字に戻さないため)。 Shift_JIS (cp932) に無い文字は、下の置き換え表で近い字に直し、それでも書けない文字は ? にして、検図 W25 で知らせる */
+const DXF_FORMATS = ['R2010', 'R12'];
+// cp932 に無いが、Unicode と cp932 の対応表の違いで、見た目が同じ字がある文字 (JIS と Microsoft の違い)
+const DXF_SUBST = { '—': '―', '〜': '～', '‖': '∥', '−': '－', '¢': '￠', '£': '￡', '¬': '￢' };
+let sjisMap = null; // 文字 → [先頭バイト, 次のバイト?]。 ブラウザの TextDecoder('shift_jis') (= cp932) の逆引きを、最初に使うとき作る
+function sjisTable() {
+  if (sjisMap) return sjisMap;
+  sjisMap = new Map();
+  const dec = new TextDecoder('shift_jis'), put = (ch, bytes) => { if (ch.length === 1 && ch !== '�' && !sjisMap.has(ch)) sjisMap.set(ch, bytes); };
+  for (let b = 0x00; b < 0x7f; b++) put(String.fromCharCode(b), [b]);
+  for (let b = 0xa1; b <= 0xdf; b++) put(dec.decode(new Uint8Array([b])), [b]);
+  for (let h = 0x81; h <= 0xfc; h++) {
+    if (h > 0x9f && h < 0xe0) continue;
+    for (let l = 0x40; l <= 0xfc; l++) { if (l === 0x7f) continue; put(dec.decode(new Uint8Array([h, l])), [h, l]); }
+  }
+  return sjisMap;
 }
-function toDXF(prims) {
+// 文字列を Shift_JIS で書ける形にする: { text: 書ける文字だけの文字列 (置き換え済み。書けない文字は ?), bad: 書けなかった文字の一覧 }
+function dxfSjisText(str) {
+  const bad = [], t = sjisTable();
+  const text = [...String(str)].map((ch) => {
+    if (ch.charCodeAt(0) < 0x20) return ' ';
+    if (t.has(ch)) return ch;
+    if (DXF_SUBST[ch] && t.has(DXF_SUBST[ch])) return DXF_SUBST[ch];
+    bad.push(ch); return '?';
+  }).join('');
+  return { text, bad };
+}
+// 図面の文字のうち Shift_JIS に書けない文字 (重複なし)
+function dxfUnencodable(prims) {
+  const set = new Set();
+  prims.filter((p) => !p.view && p.t === 'text').forEach((p) => dxfSjisText(p.s).bad.forEach((c) => set.add(c)));
+  return [...set];
+}
+function sjisBytes(text) {
+  const t = sjisTable(), out = [];
+  for (const ch of text) { const b = t.get(ch) || [0x3f]; out.push(...b); }
+  return new Uint8Array(out);
+}
+// DXF の文字 (Unicode の文字列)。 R12 の文字は、Shift_JIS に書ける字だけにしてある
+function toDXFText(prims, format = 'R2010') {
+  if (!DXF_FORMATS.includes(format)) throw new Error(`DXF の形式は ${DXF_FORMATS.join(' か ')} です (${format})`);
+  const R12 = format === 'R12';
   const out = [];
   const g = (code, val) => out.push(String(code), String(val));
   const f = (v) => (Math.round(v * 1e6) / 1e6).toString();
   prims = prims.filter((p) => !p.view);
   const used = [...new Set(prims.map((p) => p.layer))];
-  g(0, 'SECTION'); g(2, 'HEADER'); g(9, '$ACADVER'); g(1, 'AC1009'); g(0, 'ENDSEC');
-  g(0, 'SECTION'); g(2, 'TABLES');
-  g(0, 'TABLE'); g(2, 'LTYPE'); g(70, 3);
-  g(0, 'LTYPE'); g(2, 'CONTINUOUS'); g(70, 0); g(3, 'Solid line'); g(72, 65); g(73, 0); g(40, 0.0);
-  g(0, 'LTYPE'); g(2, 'HIDDEN'); g(70, 0); g(3, 'Hidden __ __ __'); g(72, 65); g(73, 2); g(40, 6.0); g(49, 3.0); g(49, -3.0);
-  g(0, 'LTYPE'); g(2, 'CENTER'); g(70, 0); g(3, 'Center ____ _ ____ _'); g(72, 65); g(73, 4); g(40, 28.0); g(49, 20.0); g(49, -2.5); g(49, 2.0); g(49, -2.5);
-  g(0, 'ENDTAB');
-  g(0, 'TABLE'); g(2, 'LAYER'); g(70, used.length);
-  used.forEach((l) => { g(0, 'LAYER'); g(2, l); g(70, 0); g(62, LAYERS[l].aci); g(6, LAYERS[l].lt || 'CONTINUOUS'); });
-  g(0, 'ENDTAB'); g(0, 'ENDSEC');
-  g(0, 'SECTION'); g(2, 'ENTITIES');
-  const seg = (a, b, layer) => {
-    g(0, 'LINE'); g(8, layer); g(10, f(a[0])); g(20, f(a[1])); g(30, 0); g(11, f(b[0])); g(21, f(b[1])); g(31, 0);
+  const txt = (s) => (R12 ? dxfSjisText(s).text : String(s).replace(/[\x00-\x1f]/g, ' '));
+  // 図形の持ち主 (R2010 は、ハンドルと持ち主が要る)
+  let hseed = 0x30;
+  const nh = () => (hseed++).toString(16).toUpperCase();
+  const H = { model: nh(), modelBlk: nh(), modelEnd: nh(), paper: nh(), paperBlk: nh(), paperEnd: nh() };
+  const T = { vport: nh(), ltype: nh(), layer: nh(), style: nh(), view: nh(), ucs: nh(), appid: nh(), dimstyle: nh(), brec: nh() };
+  // R2010 の図形は、ハンドル (5)・持ち主 (330)・サブクラス (100) を付ける
+  const ent = (type, sub, layer, rest) => {
+    g(0, type);
+    if (!R12) { g(5, nh()); g(330, H.model); g(100, 'AcDbEntity'); }
+    g(8, layer);
+    if (!R12 && sub) g(100, sub);
+    rest();
   };
+  if (R12) { g(0, 'SECTION'); g(2, 'HEADER'); g(9, '$ACADVER'); g(1, 'AC1009'); g(9, '$DWGCODEPAGE'); g(3, 'ANSI_932'); g(0, 'ENDSEC'); }
+  else {
+    g(0, 'SECTION'); g(2, 'HEADER'); g(9, '$ACADVER'); g(1, 'AC1024'); g(9, '$DWGCODEPAGE'); g(3, 'ANSI_932');
+    g(9, '$INSBASE'); g(10, 0); g(20, 0); g(30, 0); g(9, '$LTSCALE'); g(40, 1); g(9, '$TEXTSTYLE'); g(7, 'Standard');
+    g(9, '$MEASUREMENT'); g(70, 1); g(9, '$INSUNITS'); g(70, 4); g(9, '$LUNITS'); g(70, 2); g(9, '$LUPREC'); g(70, 4);
+    g(9, '$HANDSEED'); g(5, 'FFFFFFF'); g(0, 'ENDSEC');
+    g(0, 'SECTION'); g(2, 'CLASSES'); g(0, 'ENDSEC');
+  }
+  g(0, 'SECTION'); g(2, 'TABLES');
+  const tableHead = (name, handle, n) => { g(0, 'TABLE'); g(2, name); if (!R12) { g(5, handle); g(330, 0); g(100, 'AcDbSymbolTable'); } g(70, n); };
+  const rec = (type, handle, owner, sub) => { g(0, type); if (!R12) { g(5, handle); g(330, owner); g(100, 'AcDbSymbolTableRecord'); g(100, sub); } };
+  if (!R12) {
+    tableHead('VPORT', T.vport, 1); rec('VPORT', nh(), T.vport, 'AcDbViewportTableRecord');
+    g(2, '*Active'); g(70, 0); g(10, 0); g(20, 0); g(11, 1); g(21, 1); g(12, 0); g(22, 0); g(13, 0); g(23, 0); g(14, 0.5); g(24, 0.5); g(15, 0.5); g(25, 0.5);
+    g(16, 0); g(26, 0); g(36, 1); g(17, 0); g(27, 0); g(37, 0); g(40, 400); g(41, 1.4); g(42, 50); g(43, 0); g(44, 0); g(50, 0); g(51, 0);
+    g(71, 0); g(72, 1000); g(73, 1); g(74, 3); g(75, 0); g(76, 0); g(77, 0); g(78, 0);
+    g(0, 'ENDTAB');
+  }
+  const lt = (name, desc, pat, len = 0) => {
+    rec('LTYPE', nh(), T.ltype, 'AcDbLinetypeTableRecord');
+    g(2, name); g(70, 0); g(3, desc); g(72, 65); g(73, pat.length);
+    g(40, len);
+    pat.forEach((x) => g(49, x));
+  };
+  tableHead('LTYPE', T.ltype, R12 ? 3 : 5);
+  if (!R12) { lt('ByBlock', '', []); lt('ByLayer', '', []); }
+  lt('CONTINUOUS', 'Solid line', []);
+  lt('HIDDEN', 'Hidden __ __ __', [3, -3], 6);
+  lt('CENTER', 'Center ____ _ ____ _', [20, -2.5, 2, -2.5], 28);
+  g(0, 'ENDTAB');
+  tableHead('LAYER', T.layer, used.length + (R12 ? 0 : 1));
+  if (!R12) { rec('LAYER', nh(), T.layer, 'AcDbLayerTableRecord'); g(2, '0'); g(70, 0); g(62, 7); g(6, 'CONTINUOUS'); }
+  used.forEach((l) => { rec('LAYER', nh(), T.layer, 'AcDbLayerTableRecord'); g(2, l); g(70, 0); g(62, LAYERS[l].aci); g(6, LAYERS[l].lt || 'CONTINUOUS'); });
+  g(0, 'ENDTAB');
+  // 文字の書体: txt と、日本語の bigfont (Shift_JIS の字形)。 FreeCAD は書体の指定を使わず、自分の設定 (Draft の文字フォント) を使う
+  tableHead('STYLE', T.style, 1); rec('STYLE', nh(), T.style, 'AcDbTextStyleTableRecord');
+  g(2, 'STANDARD'); g(70, 0); g(40, 0); g(41, 1); g(50, 0); g(71, 0); g(42, 3.5); g(3, 'txt'); g(4, 'bigfont');
+  g(0, 'ENDTAB');
+  if (!R12) {
+    tableHead('VIEW', T.view, 0); g(0, 'ENDTAB');
+    tableHead('UCS', T.ucs, 0); g(0, 'ENDTAB');
+    tableHead('APPID', T.appid, 1); rec('APPID', nh(), T.appid, 'AcDbRegAppTableRecord'); g(2, 'ACAD'); g(70, 0); g(0, 'ENDTAB');
+    tableHead('DIMSTYLE', T.dimstyle, 1); g(100, 'AcDbDimStyleTable');
+    g(0, 'DIMSTYLE'); g(105, nh()); g(330, T.dimstyle); g(100, 'AcDbSymbolTableRecord'); g(100, 'AcDbDimStyleTableRecord'); g(2, 'Standard'); g(70, 0);
+    g(0, 'ENDTAB');
+    tableHead('BLOCK_RECORD', T.brec, 2);
+    rec('BLOCK_RECORD', H.model, T.brec, 'AcDbBlockTableRecord'); g(2, '*Model_Space'); g(70, 0); g(280, 1); g(281, 0);
+    rec('BLOCK_RECORD', H.paper, T.brec, 'AcDbBlockTableRecord'); g(2, '*Paper_Space'); g(70, 0); g(280, 1); g(281, 0);
+    g(0, 'ENDTAB');
+  }
+  g(0, 'ENDSEC');
+  if (!R12) {
+    g(0, 'SECTION'); g(2, 'BLOCKS');
+    [['*Model_Space', H.model, H.modelBlk, H.modelEnd], ['*Paper_Space', H.paper, H.paperBlk, H.paperEnd]].forEach(([nm, owner, hb, he]) => {
+      g(0, 'BLOCK'); g(5, hb); g(330, owner); g(100, 'AcDbEntity'); g(8, 0); g(100, 'AcDbBlockBegin'); g(2, nm); g(70, 0); g(10, 0); g(20, 0); g(30, 0); g(3, nm); g(1, '');
+      g(0, 'ENDBLK'); g(5, he); g(330, owner); g(100, 'AcDbEntity'); g(8, 0); g(100, 'AcDbBlockEnd');
+    });
+    g(0, 'ENDSEC');
+  }
+  g(0, 'SECTION'); g(2, 'ENTITIES');
+  const seg = (a, b, layer) => ent('LINE', 'AcDbLine', layer, () => { g(10, f(a[0])); g(20, f(a[1])); g(30, 0); g(11, f(b[0])); g(21, f(b[1])); g(31, 0); });
   prims.forEach((p) => {
     if (p.t === 'line') seg(p.a, p.b, p.layer);
     else if (p.t === 'poly') p.pts.forEach((q, i) => seg(q, p.pts[(i + 1) % p.pts.length], p.layer));
-    else if (p.t === 'circle') { g(0, 'CIRCLE'); g(8, p.layer); g(10, f(p.c[0])); g(20, f(p.c[1])); g(30, 0); g(40, f(p.r)); }
-    else if (p.t === 'arc') { g(0, 'ARC'); g(8, p.layer); g(10, f(p.c[0])); g(20, f(p.c[1])); g(30, 0); g(40, f(p.r)); g(50, f(((p.a0 % 360) + 360) % 360)); g(51, f(((p.a1 % 360) + 360) % 360)); }
+    else if (p.t === 'circle') ent('CIRCLE', 'AcDbCircle', p.layer, () => { g(10, f(p.c[0])); g(20, f(p.c[1])); g(30, 0); g(40, f(p.r)); });
+    else if (p.t === 'arc') ent('ARC', 'AcDbCircle', p.layer, () => { g(10, f(p.c[0])); g(20, f(p.c[1])); g(30, 0); g(40, f(p.r)); if (!R12) g(100, 'AcDbArc'); g(50, f(((p.a0 % 360) + 360) % 360)); g(51, f(((p.a1 % 360) + 360) % 360)); });
     else if (p.t === 'text') {
-      g(0, 'TEXT'); g(8, p.layer); g(10, f(p.p[0])); g(20, f(p.p[1])); g(30, 0); g(40, f(p.h));
-      if (p.rot) g(50, f(p.rot));
-      g(1, dxfStr(p.s));
-      if (p.anchor !== 'start') { g(72, p.anchor === 'end' ? 2 : 1); g(11, f(p.p[0])); g(21, f(p.p[1])); g(31, 0); }
+      ent('TEXT', 'AcDbText', p.layer, () => {
+        g(10, f(p.p[0])); g(20, f(p.p[1])); g(30, 0); g(40, f(p.h));
+        g(1, txt(p.s));
+        if (p.rot) g(50, f(p.rot));
+        g(7, 'STANDARD');
+        if (p.anchor !== 'start') { g(72, p.anchor === 'end' ? 2 : 1); g(11, f(p.p[0])); g(21, f(p.p[1])); g(31, 0); }
+        if (!R12) g(100, 'AcDbText');
+      });
     }
   });
-  g(0, 'ENDSEC'); g(0, 'EOF');
+  g(0, 'ENDSEC');
+  if (!R12) {
+    const root = nh(), grp = nh();
+    g(0, 'SECTION'); g(2, 'OBJECTS');
+    g(0, 'DICTIONARY'); g(5, root); g(330, 0); g(100, 'AcDbDictionary'); g(281, 1); g(3, 'ACAD_GROUP'); g(350, grp);
+    g(0, 'DICTIONARY'); g(5, grp); g(330, root); g(100, 'AcDbDictionary'); g(281, 1);
+    g(0, 'ENDSEC');
+  }
+  g(0, 'EOF');
   return out.join('\r\n') + '\r\n';
+}
+// DXF のバイト列: R2010 は UTF-8、R12 は Shift_JIS (cp932)
+function toDXF(prims, format = 'R2010') {
+  const text = toDXFText(prims, format);
+  return format === 'R12' ? sjisBytes(text) : new TextEncoder().encode(text);
 }
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));

@@ -19,6 +19,7 @@ project:            # 工程1: 案件情報
   general_tolerance: JIS B 0405 中級
   finish: Ra 6.3    # 指示のない面の表面粗さ
   step_format: AP242  # 3D の STEP の形式: AP242 (標準) / AP214
+  dxf_format: R2010   # DXF の形式: R2010 (標準。UTF-8) / R12 (旧 CAD 互換。日本語環境向け。Shift_JIS)
   rev: A
   notes:
     - 指示なきC面取りは C0.5
@@ -179,7 +180,7 @@ const HELP = {
   mechanical: `project:  title / drawing_no / material / designer / drafter / date / due
           paper(A3|A4) / scale(auto|1:2) / standard / general_tolerance
           finish / rev / notes(- 注記)
-          step_format(AP242|AP214。3D の STEP の形式。省略は AP242)
+          step_format(AP242|AP214。3D の STEP の形式。省略は AP242) / dxf_format(R2010|R12。DXF の形式。省略は R2010。R12 は旧 CAD 互換で、日本語は Shift_JIS)
 box:      {name, size: [幅, 奥行, 高さ], at: [x, y, z], tol, finish,
            corner_radius: 角R, chamfer: 上面外周のC, chamfer_bottom: 下面のC}
 cylinder: {name, diameter, height, at: [x, y, z], tol, finish,
@@ -338,7 +339,7 @@ function buildMechWF(spec, scene) {
       ...(bom ? [{ id: 'bom', label: '部品表 CSV', name: `${base}_bom.csv`, mime: 'text/csv', data: () => bomCSV(bom, project) }] : []),
     ], bom, false),
     zipDesc: `全図面の DXF / SVG(印刷してPDF化可) / 3D モデル STEP・STL${bom ? ' / 部品表 CSV' : ''} / 検図レポート / 案件ファイル(YAML) / 改訂履歴`,
-    readme: `- .dxf  : 図面 (用紙サイズ=1:1, 単位 mm / AutoCAD R12 形式)。組立の場合は _asm=組立図, _partN=部品図\n- .svg  : 図面 (ブラウザで開いて印刷→PDF保存できます)\n${bom ? '- _bom.csv : 部品表\n' : ''}- _model.step : 3D モデル (STEP (AP242 または AP214。案件の step_format) / 他の CAD・CAM に取り込めます)\n- _model.stl : 3D モデル (メッシュ)\n- _inspection-report.md : 検図レポート\n- _project.yaml : 案件ファイル (再生成用)\n`,
+    readme: `- .dxf  : 図面 (用紙サイズ=1:1, 単位 mm / 案件の dxf_format: R2010 (標準。UTF-8) または R12 (旧 CAD 互換。日本語環境向け。Shift_JIS))。組立の場合は _asm=組立図, _partN=部品図\n- .svg  : 図面 (ブラウザで開いて印刷→PDF保存できます)\n${bom ? '- _bom.csv : 部品表\n' : ''}- _model.step : 3D モデル (STEP (AP242 または AP214。案件の step_format) / 他の CAD・CAM に取り込めます)\n- _model.stl : 3D モデル (メッシュ)\n- _inspection-report.md : 検図レポート\n- _project.yaml : 案件ファイル (再生成用)\n`,
     revHint: '例: 穴径 φ8 → φ9',
   };
 }
@@ -454,7 +455,7 @@ function panel1() {
   const rows = PROJECT_FIELDS.filter(([k]) => !(wf.domain === 'architecture' && ['general_tolerance', 'finish', 'step_format'].includes(k))).map(([k, label]) => {
     const req = reqKeys().includes(k), v = P[k];
     const lab = wf.domain === 'architecture' && k === 'material' ? '構造' : label;
-    return `<tr><th>${E(lab)}</th><td>${v ? E(v) : '<span class="muted">—</span>'}</td><td>${k === 'step_format' ? '<span class="tag soft">任意</span>' : req ? '<span class="tag">必須</span>' : '<span class="tag soft">推奨</span>'}</td><td>${v ? '<span class="chip ok">✓</span>' : `<span class="chip ${req ? 'ng' : 'warn'}">未記入</span>`}</td></tr>`;
+    return `<tr><th>${E(lab)}</th><td>${v ? E(v) : '<span class="muted">—</span>'}</td><td>${(k === 'step_format' || k === 'dxf_format') ? '<span class="tag soft">任意</span>' : req ? '<span class="tag">必須</span>' : '<span class="tag soft">推奨</span>'}</td><td>${v ? '<span class="chip ok">✓</span>' : `<span class="chip ${req ? 'ng' : 'warn'}">未記入</span>`}</td></tr>`;
   }).join('');
   return `<h2>工程1 要件・案件情報の確認</h2>
   <p class="muted">指示書の内容を、左の入力欄の <code>project:</code> に記入します。必須項目が揃うと次工程へ進めます。</p>
@@ -623,6 +624,8 @@ function saveBlob(name, blob) {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+const dxfFmt = () => (wf && wf.project && wf.project.dxf_format) || 'R2010';
+const saveDXF = (name, prims) => saveBlob(name, new Blob([toDXF(prims, dxfFmt())], { type: 'application/dxf' }));
 const saveText = (name, text, mime) => saveBlob(name, new Blob([text], { type: mime + ';charset=utf-8' }));
 function sheetSVG(d) {
   const [w, h] = PAPERS[d.paper];
@@ -649,7 +652,7 @@ const inFlow = () => !!wf && WF_DOMAINS.has(curDomain);
 const modelName = () => (inFlow() ? nameBase() : `${cur.domain}-${cur.mode}`);
 $('dl-dxf').addEventListener('click', () => {
   if (!cur || cur.kind !== '2d' || notReady(cur.dw && cur.dw.d)) return;
-  saveText(modelName() + (cur.dw ? cur.dw.suffix : '') + '.dxf', toDXF(cur.prims), 'application/dxf');
+  saveDXF(modelName() + (cur.dw ? cur.dw.suffix : '') + '.dxf', cur.prims);
 });
 $('dl-svg').addEventListener('click', () => {
   if (!cur || cur.kind !== '2d' || notReady(cur.dw && cur.dw.d)) return;
@@ -731,7 +734,7 @@ panel.addEventListener('click', async (e) => {
     const base = nameBase();
     const files = [
       ...wf.drawings.flatMap((dw) => [
-        { name: `${base}${dw.suffix}.dxf`, data: toDXF(dw.d.prims) },
+        { name: `${base}${dw.suffix}.dxf`, data: toDXF(dw.d.prims, dxfFmt()) },
         { name: `${base}${dw.suffix}.svg`, data: sheetSVG(dw.d) },
       ]),
       ...wf.exports.map((x) => ({ name: x.name, data: model3d.has(x.id) ? model3d.get(x.id) : x.data() })),
@@ -753,7 +756,7 @@ panel.addEventListener('click', async (e) => {
     store.pendingNote = note; store.approval = null;
     flash = `版を ${nr} に改訂しました。内容を修正して再度検図してください`;
     run();
-  } else if (act === 'f-dxf') { const dw = wf.drawings[+t.dataset.i]; if (notReady(dw.d)) return; saveText(`${nameBase()}${dw.suffix}.dxf`, toDXF(dw.d.prims), 'application/dxf'); }
+  } else if (act === 'f-dxf') { const dw = wf.drawings[+t.dataset.i]; if (notReady(dw.d)) return; saveDXF(`${nameBase()}${dw.suffix}.dxf`, dw.d.prims); }
   else if (act === 'f-svg') { const dw = wf.drawings[+t.dataset.i]; if (notReady(dw.d)) return; saveText(`${nameBase()}${dw.suffix}.svg`, sheetSVG(dw.d), 'image/svg+xml'); }
   else if (act === 'f-print') { const dd = wf.drawings[+t.dataset.i].d; if (!notReady(dd)) printSheet(dd); }
   else if (act === 'f-exp') saveExport(t.dataset.id);
@@ -805,7 +808,7 @@ window.__cad = {
   kernel: Kernel,
   run, goStep, kernelExport, interferenceFor, floatingParts,
   // 干渉の計算が終わるまで待つ (テスト用)
-  settled: async () => { for (let i = 0; i < 2000 && wf && ((wf.interference && wf.interference.state === 'pending') || (wf.drawings && wf.drawings.some((x) => x.d.state === 'pending'))); i++) await new Promise((r) => setTimeout(r, 30)); }, kernelModelOf, get cur() { return cur; }, get wf() { return wf; }, store, toDXF, toSTL, makeZip, sheetSVG,
+  settled: async () => { for (let i = 0; i < 2000 && wf && ((wf.interference && wf.interference.state === 'pending') || (wf.drawings && wf.drawings.some((x) => x.d.state === 'pending'))); i++) await new Promise((r) => setTimeout(r, 30)); }, kernelModelOf, get cur() { return cur; }, get wf() { return wf; }, store, toDXF, toDXFText, dxfUnencodable, dxfSjisText, DXF_FORMATS, toSTL, makeZip, sheetSVG,
   parseMech, holeSteps, parseFeatures, expandMech, expandedText, featureParts, FACE_NAMES, solidsOf, buildDrawing, sectionFor, buildSectionDrawing, collinearReduce, parseSections, build3dMech, conformPolys, buildScene, buildWorkflow, stepHeader, toIFC, jsyaml,
   samples: { single: SAMPLES.mechanical, assembly: SAMPLE_ASM, shape: SAMPLE_FEAT, holes: SAMPLE_HOLES, arch: SAMPLES.architecture },
 };
