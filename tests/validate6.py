@@ -24,7 +24,7 @@ tan = lambda a: math.tan(math.radians(a))
 sin = lambda a: math.sin(math.radians(a))
 cos = lambda a: math.cos(math.radians(a))
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[0])))
 from theory import *  # 理論式 (体積・表面積)
 
 box7600 = 2 * (60 * 40 + 60 * 14 + 40 * 14)  # 60 x 40 x 14 の箱の表面積
