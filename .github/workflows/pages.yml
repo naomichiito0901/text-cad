@@ -81,6 +81,16 @@ jobs:
 
       - run: python3 build.py
 
+      # 実 CAD での確認用パック (STEP・DXF・IFC と手順書) を、アプリ自身で作って公開フォルダに入れる。
+      # 作り方と中身の確認は、test ジョブ (tests/validate9.py) で済んでいる
+      - name: Install browser (確認用パックの作成)
+        run: bash tools/ci-install-browser.sh chromium
+
+      - name: Build verification pack
+        run: |
+          node tools/verify-pack/make.js "$RUNNER_TEMP/verify-pack" dist-offline/index.html
+          python3 tools/verify-pack/zip.py "$RUNNER_TEMP/verify-pack" dist/text-cad-verification-pack.zip
+
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist

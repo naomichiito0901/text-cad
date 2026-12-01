@@ -133,6 +133,16 @@ features の 3 番目 (chamfer): edges で選ばれた辺が 4 本です (expect
 今日の日付など毎回変わる部分は除き、数値は 0.002 mm の違いまで同じとみなします(ブラウザによる丸めの差のため)。
 出力を意図して変えたときだけ、`FREEZE_WRITE=1 node tests/freeze.js` で保存し直します(変えた理由を PR に書くこと)。
 
+## 実 CAD での確認用パック (ステップ 6)
+
+アプリの STEP・DXF・IFC を、**FreeCAD と LibreCAD で開いて**確かめるための zip です。公開サイトの「情報」から、`text-cad-verification-pack.zip` としてダウンロードできます(公開のたびに、CI がアプリ自身で作り直します)。
+
+- 中身: 6 つのケース (単品・組立・形状サンプル・穴サンプル・回転体・建築) の、STEP (AP242・AP214 の両方)・DXF・IFC (建築のみ)・入力 YAML と、**手順書.md** (FreeCAD・LibreCAD で何を開き、どこを見るか。体積・表面積・外形・個数の正解の値つき)、`expected.json` (正解の値)、`measured-by-app.json` (アプリが計測した値。参考)。
+- 正解の値は、アプリの計算エンジンを使わず、**解析式**で求めています (`tools/verify-pack/expected.py`。式は `tests/theory.py`)。
+- 自動の確認 (`tests/validate9.py`): 同じパックを、OpenCascade (STEP の体積・表面積・外形・立体の数・スキーマ)、ezdxf (DXF の読み込み・用紙・文字)、ifcopenshell (IFC の個数・室の床面積) で読み直し、正解の値と照合します。
+- 作り方: `python3 build.py` のあとで `node tools/verify-pack/make.js <出力フォルダ>` → `python3 tools/verify-pack/zip.py <出力フォルダ> <zip>`。 ケースは `tools/verify-pack/cases.js`、手順書の文章は `tools/verify-pack/procedure.js`。
+- **FreeCAD・LibreCAD での目視の確認は、人が手順書に沿って行います**(このリポジトリの CI には FreeCAD・LibreCAD が入っていないため)。結果は手順書の「結果の記録」に書いて知らせてください。
+
 ## 公開 (GitHub Pages)
 
 `main` への push で、GitHub Actions (`.github/workflows/pages.yml`) が「ビルド → 全テスト(Chromium・Firefox・WebKit)→ Pages へ公開」を自動で実行します。テストが 1 つでも失敗すると公開されません。
@@ -235,6 +245,7 @@ done
 | test29.js | features の寸法の自動記入: 今の `parts:` 24 例を features に書き換えた入力の図面(33 枚)が、凍結した DXF・SVG と同じ。 polyline の全体寸法と警告 W24、`dim:` の追加寸法とエラー |
 | test30.js | features の revolve (体積・表面積・外形・段付き軸・angle・center・溝 (cut)・エラー) と pattern (linear / circular の位置・向き・手で書いた穴との一致・cut・エラー)、図面・STEP への接続 |
 | validate8.py | test26 の features の形の STEP を OpenCascade で読み直し、立体の数・体積・表面積が今の経路と一致し、理論式(validate6 と同じ)とも一致することを確認 |
+| validate9.py | 実 CAD での確認用パック (tools/verify-pack/make.js が作ったもの) を、OpenCascade・ezdxf・ifcopenshell で読み直し、解析式の正解の値と照合する (STEP の体積・表面積・外形・立体の数・スキーマ、DXF の用紙・文字・audit、IFC の個数・室の面積、手順書の数字) |
 | validate7.py | test22 の STEP を OpenCascade で読み直し、立体の数、融合の前後の体積、表面積を理論式と照合 |
 | validate4.py | 納品 zip 内の DXF (audit)・STEP (有効性・体積)・IFC (要素数)・LICENSES.txt の同梱を検査 |
 
