@@ -5,7 +5,9 @@ const path = require('path');
 
 const PI = Math.PI;
 const near = (a, b, t = 1e-6) => Math.abs(a - b) <= t * Math.max(1, Math.abs(b));
-const PROJECT = `project:
+const PROJECT = `mode: 3d
+domain: mechanical
+project:
   title: 差分テスト
   drawing_no: DF-001
   material: SS400

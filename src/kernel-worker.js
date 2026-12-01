@@ -648,6 +648,27 @@ const ops = {
     });
     return { parts };
   },
+  // マージ後の形の検証 (4-4): 部品ごとに、期待される形 E = (B∩O∩T) ∪ (O−B) ∪ (T−B) (もと B のうち両方が残した部分 + 各自が足した部分) と、
+  // 文章でマージした結果 M を比べる。 差 (M−E と E−M の体積の和) が 0 なら、2 つの変更は形の上でも独立している。 部品が一方にしかないときは、あるべき有無だけを確かめる
+  async verifyMerge({ base, ours, theirs, merged, tol = 1e-6 }) {
+    const build = (model) => { const out = new Map(); fuseParts(model, model.map(makeSolid)).forEach((p) => out.set(p.key === null ? 'single' : String(p.key), p)); return out; };
+    const B = build(base), O = build(ours), T = build(theirs), M = build(merged);
+    const vol = (s) => R.measureVolume(s), has = (s) => vol(s) > 1e-9;
+    const uni = (x, y) => (!has(x) ? y : !has(y) ? x : x.fuse(y));
+    const parts = [...new Set([...B.keys(), ...O.keys(), ...T.keys(), ...M.keys()])].map((key) => {
+      const b = B.get(key), o = O.get(key), t = T.get(key), m = M.get(key), name = (m || o || t || b).name;
+      if (!(b && o && t && m)) {
+        const expectExists = b ? !!(o && t) : !!(o || t);
+        return { key, name, kind: 'structure', ok: expectExists === !!m, note: b ? (!o && t) || (o && !t) ? '片方が部品を削除し、もう片方が残しています' : '' : '', expected: null, merged: m ? vol(m.shape) : 0, diff: 0, valid: m ? isValid(m.shape) : true };
+      }
+      const keep = b.shape.intersect(o.shape).intersect(t.shape);
+      const E = uni(uni(keep, o.shape.cut(b.shape)), t.shape.cut(b.shape));
+      const d = (has(m.shape) && has(E) ? vol(m.shape.cut(E)) + vol(E.cut(m.shape)) : vol(m.shape) + vol(E));
+      const ev = vol(E), mv = vol(m.shape);
+      return { key, name, kind: 'checked', ok: d <= tol + 1e-8 * Math.max(ev, mv), expected: ev, merged: mv, diff: d, valid: isValid(m.shape), note: '' };
+    });
+    return { parts };
+  },
   async buildModel({ model, format = 'AP242', test }) {
     const shapes = model.map(makeSolid);
     const before = shapes.map((s) => R.measureVolume(s));
