@@ -1,7 +1,7 @@
 // DXF の形式 (dxf_format): R2010 (標準。UTF-8) / R12 (旧 CAD 互換。Shift_JIS)。
 //  1. 指定 (既定 R2010 / R12 / 不正な値のエラー / 工程 1 の表示 / 形式を変えると承認が失効する)
 //  2. R2010: UTF-8 で日本語がそのまま入る / R12: $DWGCODEPAGE ANSI_932 で、\U+ を使わず Shift_JIS のバイトで書く (読み直すと同じ文字)
-//  3. 「—」は「―」に置き換える / Shift_JIS に書けない文字は ? にして、検図 W25 で警告する (R2010 では警告なし)
+//  3. 「—」は「－」(全角ハイフン U+FF0D) に置き換える / Shift_JIS に書けない文字は ? にして、検図 W25 で警告する (R2010 では警告なし)
 //  4. ダウンロードしたファイルのバイト列が、指定した形式になっている
 const { launch } = require('./browser');
 const fs = require('fs');
@@ -69,7 +69,7 @@ const path = require('path');
   check('R12: ACADVER が AC1009、$DWGCODEPAGE が ANSI_932', /AC1009/.test(r.r12head) && /\$DWGCODEPAGE\r\n  3\r\nANSI_932|\$DWGCODEPAGE\r\n3\r\nANSI_932/.test(r.r12head.replace(/\r\n/g, '\r\n')) || /\$DWGCODEPAGE[\s\S]{0,12}ANSI_932/.test(r.r12head));
   check('R12・R2010 とも、\\U+XXXX の書き方を使わない', !r.r12hasU && !r.r10hasU);
   check('R12: Shift_JIS で読み直すと、日本語・φ・㎡・表・ソ・能・±・°・× が元に戻る', r.r12text[0] === 'ベースプレート φ8 ㎡ 表 ソ 能 ± ° ×', JSON.stringify(r.r12text[0]));
-  check('R12: 「—」→「―」、「〜」→「～」、「−」→「－」に置き換える', r.r12text[1] === '長さ ― 10 ～ 20 － 5' && r.subst === 'a―b～c－d', JSON.stringify([r.r12text[1], r.subst]));
+  check('R12: 「—」→「－」、「〜」→「～」、「−」→「－」に置き換える', r.r12text[1] === '長さ － 10 ～ 20 － 5' && r.subst === 'a－b～c－d', JSON.stringify([r.r12text[1], r.subst]));
   check('R12: 書けない文字 (☆ は書ける、絵文字は書けない) → ? にする / 一覧に出る', r.r12text[2] === '星☆と絵?' && r.bad.length === 1 && r.bad[0] === '😀', JSON.stringify([r.r12text[2], r.bad]));
 
   /* ---- 3'. 検図 W25 ---- */
