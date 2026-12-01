@@ -207,3 +207,40 @@ function repoMergePlan(repo, theirsName) {
   const r = diff3Merge(baseText, repo.commits[ours].text, repo.commits[theirs].text);
   return { kind: 'merge', theirs, base: baseId, conflicts: r.conflicts, text: mergeMarked(r.parts, { ours: repo.current, theirs: theirsName }) };
 }
+
+/* ---------- 4-3: 版の比較 (どの項目が変わったか) ---------- */
+// features の項目の一覧: [{ group, ref, kind, sig }]。 id があれば id、なければ「種類#n 番目」で対応づける
+function featureItems(spec) {
+  const out = [];
+  const take = (group, list) => {
+    if (!Array.isArray(list)) return;
+    const seen = {};
+    list.forEach((it) => {
+      if (!it || typeof it !== 'object') return;
+      const kind = Object.keys(it)[0], body = it[kind];
+      seen[kind] = (seen[kind] || 0) + 1;
+      const id = body && typeof body === 'object' && body.id !== undefined ? String(body.id) : null;
+      out.push({ group, ref: id ? id : `${kind}#${seen[kind]}`, kind, sig: JSON.stringify(it) });
+    });
+  };
+  if (spec && typeof spec === 'object') {
+    take('本体', spec.features);
+    if (spec.components && typeof spec.components === 'object') Object.keys(spec.components).forEach((k) => take(k, spec.components[k] && spec.components[k].features));
+  }
+  return out;
+}
+// 2 つの案件 (YAML を読んだもの) の違い: { project: [{ key, from, to }], features: [{ group, ref, kind, change: 'added' | 'removed' | 'changed' }] }
+function specChanges(a, b) {
+  const pa = (a && a.project) || {}, pb = (b && b.project) || {}, project = [];
+  [...new Set([...Object.keys(pa), ...Object.keys(pb)])].forEach((k) => { if (JSON.stringify(pa[k]) !== JSON.stringify(pb[k])) project.push({ key: k, from: pa[k], to: pb[k] }); });
+  const fa = new Map(featureItems(a).map((x) => [x.group + '\u0000' + x.ref, x])), fb = new Map(featureItems(b).map((x) => [x.group + '\u0000' + x.ref, x]));
+  const features = [];
+  fa.forEach((x, k) => { const y = fb.get(k); if (!y) features.push({ group: x.group, ref: x.ref, kind: x.kind, change: 'removed' }); else if (x.sig !== y.sig) features.push({ group: x.group, ref: x.ref, kind: x.kind, change: 'changed' }); });
+  fb.forEach((y, k) => { if (!fa.has(k)) features.push({ group: y.group, ref: y.ref, kind: y.kind, change: 'added' }); });
+  return { project, features };
+}
+// 行の違いの数: { added, removed }
+function lineDiffStat(aText, bText) {
+  const a = aText.split('\n'), b = bText.split('\n'), h = diffHunks(a, b);
+  return { added: h.reduce((t, x) => t + (x.b1 - x.b0), 0), removed: h.reduce((t, x) => t + (x.a1 - x.a0), 0) };
+}
