@@ -218,14 +218,14 @@ const $ = (id) => document.getElementById(id);
 const ed = $('editor'), errBox = $('error'), statusEl = $('status'), helpEl = $('help');
 const panel = $('panel'), resultbar = $('resultbar'), stepsEl = $('steps');
 const texts = Object.assign({}, SAMPLES);
-const store = { history: [], approval: null, pendingNote: '' };
+const store = { history: [], approval: null, pendingNote: '', repos: {} }; // repos: 分野 (slot) ごとのブランチの記録 (src/branch.js)
 let featuresOpen = false, lastCopied = ''; // features の展開結果の表示 (開閉・コピーした内容。 後者はテスト用)
 let slot = 'mechanical', cur = null, wf = null, dwgIdx = 0, step = 1, lastView = '', fitNext = true, timer = 0, flash = '';
 let curDomain = 'mechanical', curMode = '3d';
 
 /* ---------- 保存 (ブラウザ内 localStorage / 案件ファイル) ---------- */
 const KEY = 'cadtext.project.v2';
-const snapshot = () => ({ format: 'cadtext-project', version: 2, slot, texts, history: store.history, approval: store.approval, pendingNote: store.pendingNote });
+const snapshot = () => ({ format: 'cadtext-project', version: 2, slot, texts, history: store.history, approval: store.approval, pendingNote: store.pendingNote, repos: store.repos });
 function persist() { try { localStorage.setItem(KEY, JSON.stringify(snapshot())); } catch (e) { /* 保存できない環境では無視 */ } }
 function restore(d) {
   if (!d || d.format !== 'cadtext-project') return false;
@@ -233,6 +233,8 @@ function restore(d) {
   store.history = Array.isArray(d.history) ? d.history : [];
   store.approval = d.approval || null;
   store.pendingNote = d.pendingNote || '';
+  store.repos = {};
+  Object.keys(SAMPLES).forEach((k) => { const r = d.repos && repoValid(d.repos[k]); if (r) store.repos[k] = r; });
   if (SAMPLES[d.slot]) slot = d.slot;
   return true;
 }
@@ -375,6 +377,8 @@ function buildArchWF(spec, scene) {
   };
 }
 function buildWorkflow(spec, scene) { return scene.domain === 'architecture' ? buildArchWF(spec, scene) : buildMechWF(spec, scene); }
+// 承認・改訂 (版の確定) は main のブランチで行う。 別のブランチは下書きの置き場
+const offMain = () => { const r = store.repos[slot]; return r && r.current !== MAIN_BRANCH ? r.current : ''; };
 const approvalValid = () => !!(wf && store.approval && store.approval.hash === wf.hash);
 const delivered = () => wf && store.history.find((h) => h.rev === wf.project.rev);
 const errorsOf = () => wf.rules.filter((r) => !r.ok && r.sev === 'error');
@@ -479,7 +483,8 @@ function panel5() {
     box = `<div class="approve">${ap ? '<p class="warn-text">内容が変更されたため、前回の承認は無効になりました。再度検図してください。</p>' : ''}
       <label>検図者 <input id="appr-name" type="text" placeholder="氏名" value="${E(ap ? ap.by : '')}"></label>
       ${warns.length ? `<label class="chk"><input id="appr-ack" type="checkbox"> 警告 ${warns.length} 件を確認した</label>` : ''}
-      <button class="primary" data-act="approve" ${errs.length ? 'disabled' : ''}>検図OK(承認)</button>
+      <button class="primary" data-act="approve" ${errs.length || offMain() ? 'disabled' : ''}>検図OK(承認)</button>
+      ${offMain() ? `<p class="warn-text">ブランチ「${E(offMain())}」の途中です。 承認・改訂は main で行います (ブランチ画面で main に切り替えるか、main にマージしてください)。</p>` : ''}
       ${errs.length ? `<p class="warn-text">エラー ${errs.length} 件が残っているため承認できません。修正してください。</p>` : ''}</div>`;
   }
   return `<h2>工程5 検図(チェック)</h2>
@@ -706,6 +711,7 @@ panel.addEventListener('click', async (e) => {
     setTimeout(() => { t.textContent = 'コピー'; }, 2000);
     return;
   }
+  if ((act === 'approve' || act === 'zip') && offMain()) { setError(`ブランチ「${offMain()}」の途中です。 承認・改訂 (納品) は main で行います`); return; }
   if (act === 'approve') {
     const by = ($('appr-name').value || '').trim();
     if (!by) { $('appr-name').focus(); flash = ''; setError('検図者の氏名を入力してください'); return; }
@@ -803,9 +809,62 @@ Kernel.onStatus((st) => {
 });
 setTimeout(() => Kernel.start().catch(() => {}), 0); // 先に画面を描いてから読み込みを始める
 featuresHook = () => run(); // features の形が求まったら、画面を描き直す
+/* ---------- ブランチ (4-1): 版の保存・ブランチの作成/切替/削除・履歴 ---------- */
+const brDlg = $('branches'), brBody = $('br-body');
+const repoOf = () => store.repos[slot] || null;
+const brEnsure = () => { if (!store.repos[slot]) { texts[slot] = ed.value; store.repos[slot] = repoInit(ed.value, new Date().toISOString(), (wf && wf.project && wf.project.drafter) || ''); persist(); } return store.repos[slot]; };
+function brLabel() { const r = repoOf(); $('branch-open').textContent = `ブランチ: ${r ? r.current : MAIN_BRANCH}${r && repoDirty(r, ed.value) ? ' *' : ''}`; }
+const brErr = (m) => { $('br-error').textContent = m || ''; };
+function brRender() {
+  const r = brEnsure(), dirty = repoDirty(r, ed.value), head = repoHead(r);
+  $('br-slot').textContent = `(${slot === 'mechanical' ? '機械部品' : slot === 'architecture' ? '建築' : slot})`;
+  const short = (t) => (t || '').replace('T', ' ').slice(0, 16);
+  const names = Object.keys(r.branches);
+  brBody.innerHTML = `
+    <div class="br-row">今のブランチ: <span class="br-cur" id="br-cur">${E(r.current)}</span> / 先頭の版: <code>${E(head.id)}</code>「${E(head.reason)}」 ${dirty ? '<span class="chip warn" id="br-dirty">未保存の変更あり</span>' : '<span class="chip ok" id="br-clean">変更なし</span>'}</div>
+    <h3>版を保存 (コミット)</h3>
+    <div class="br-row"><input id="br-reason" type="text" size="44" placeholder="変更理由 (必須。 例: M6 ボルトとの干渉回避のため穴径を 7.0 に)"><input id="br-author" type="text" size="12" placeholder="作成者" value="${E(r.author || '')}"><button id="br-commit" class="primary" ${dirty ? '' : 'disabled'}>版を保存</button></div>
+    <h3>ブランチ</h3>
+    <table id="br-list"><tr><th>名前</th><th>先頭の版</th><th></th></tr>${names.map((n) => { const c = repoHead(r, n); return `<tr data-br="${E(n)}"><td>${n === r.current ? '● ' : ''}${E(n)}</td><td><code>${E(c.id)}</code> ${E(c.reason)} <span class="muted">(${short(c.at)})</span></td><td>${n === r.current ? '' : `<button data-bact="switch" data-name="${E(n)}">切り替える</button> `}${n === MAIN_BRANCH || n === r.current ? '' : `<button data-bact="delete" data-name="${E(n)}">削除</button>`}</td></tr>`; }).join('')}</table>
+    <div class="br-row"><label class="chk"><input id="br-discard" type="checkbox"> 未保存の変更を捨てて切り替える</label></div>
+    <div class="br-row"><input id="br-new" type="text" size="20" placeholder="新しいブランチ名"><button id="br-create">今の版から作る</button></div>
+    <h3>履歴 (${E(r.current)})</h3>
+    <table id="br-log"><tr><th>版</th><th>日時</th><th>変更理由</th><th>作成者</th><th></th></tr>${repoLog(r).map((c) => `<tr><td><code>${E(c.id)}</code>${c.parents.length > 1 ? ' <span class="chip">マージ</span>' : ''}</td><td>${short(c.at)}</td><td>${E(c.reason)}</td><td>${E(c.author || '')}</td><td><button data-bact="from" data-id="${E(c.id)}">この版から新しいブランチ</button></td></tr>`).join('')}</table>`;
+  brLabel();
+}
+function brLoad(text) { ed.value = text; texts[slot] = text; fitNext = true; step = 1; setError(''); run(); persist(); }
+brDlg.addEventListener('click', (e) => {
+  const t = e.target.closest('button');
+  if (!t) return;
+  brErr('');
+  try {
+    const r = brEnsure();
+    if (t.id === 'br-commit') {
+      repoCommit(r, ed.value, $('br-reason').value, ($('br-author').value || '').trim(), new Date().toISOString());
+      texts[slot] = ed.value; persist();
+    } else if (t.id === 'br-create') {
+      repoCreateBranch(r, $('br-new').value); persist();
+    } else if (t.dataset.bact === 'switch') {
+      brLoad(repoCheckout(r, t.dataset.name, ed.value, $('br-discard').checked));
+    } else if (t.dataset.bact === 'delete') {
+      repoDeleteBranch(r, t.dataset.name); persist();
+    } else if (t.dataset.bact === 'from') {
+      const c = r.commits[t.dataset.id];
+      if (repoDirty(r, ed.value) && !$('br-discard').checked) throw new Error('未保存の変更があります。 先に「版を保存」するか、「未保存の変更を捨てて切り替える」を選んでください');
+      repoCreateBranch(r, $('br-new').value, c.id);
+      brLoad(c.text);
+    } else if (t.id === 'br-close') { brDlg.close(); return; } else return;
+  } catch (err) { brErr(err.message); }
+  brRender();
+});
+$('branch-open').addEventListener('click', () => { texts[slot] = ed.value; brRender(); brErr(''); brDlg.showModal(); });
+ed.addEventListener('input', brLabel);
+brLabel();
+
 window.__cad = {
   get lastCopied() { return lastCopied; },
   kernel: Kernel,
+  get repos() { return store.repos; }, repoApi: { repoInit, repoCommit, repoCreateBranch, repoCheckout, repoDeleteBranch, repoLog, repoHead, repoDirty, repoAncestors, repoValid, branchNameError },
   run, goStep, kernelExport, interferenceFor, floatingParts,
   // 干渉の計算が終わるまで待つ (テスト用)
   settled: async () => { for (let i = 0; i < 2000 && wf && ((wf.interference && wf.interference.state === 'pending') || (wf.drawings && wf.drawings.some((x) => x.d.state === 'pending'))); i++) await new Promise((r) => setTimeout(r, 30)); }, kernelModelOf, get cur() { return cur; }, get wf() { return wf; }, store, toDXF, toDXFText, dxfUnencodable, dxfSjisText, DXF_FORMATS, toSTL, makeZip, sheetSVG,

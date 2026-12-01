@@ -116,6 +116,13 @@ tr.row-error td { background: #fff7f7; } tr.row-warn td { background: #fffbeb; }
 .notice h3 { margin: 0 0 8px; }
 .notice ul { margin: 8px 0; padding-left: 20px; }
 dialog#about { width: min(720px, 92vw); max-height: 80vh; border: 1px solid #b8c0cc; border-radius: 8px; padding: 16px; }
+dialog#branches { width: min(820px, 94vw); max-height: 86vh; overflow: auto; border: 1px solid #b8c0cc; border-radius: 8px; padding: 16px; }
+dialog#branches table { border-collapse: collapse; width: 100%; margin: 6px 0 12px; }
+dialog#branches td, dialog#branches th { border-bottom: 1px solid #e2e8f0; padding: 4px 6px; text-align: left; font-size: 13px; vertical-align: top; }
+dialog#branches input[type=text] { padding: 3px 6px; }
+dialog#branches .br-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+dialog#branches .br-cur { font-weight: 700; }
+dialog#branches .dlg-foot { text-align: right; margin-top: 8px; }
 dialog#about pre { max-height: 52vh; overflow: auto; font-size: 11px; white-space: pre-wrap; background: #f6f8fa; padding: 8px; }
 </style>
 </head>
@@ -138,12 +145,20 @@ dialog#about pre { max-height: 52vh; overflow: auto; font-size: 11px; white-spac
   <button id="dl-step" class="primary" hidden>STEPをダウンロード</button>
   <button id="dl-ifc" class="primary" hidden>IFCをダウンロード</button>
   <button id="dl-stl" hidden>STL</button>
-  <button id="proj-save" title="入力・版・承認をファイルに保存">案件を保存</button>
+  <button id="branch-open" title="ブランチ (下書きの置き場) と、変更理由つきの版の記録">ブランチ: main</button>
+  <button id="proj-save" title="入力・版・承認・ブランチをファイルに保存">案件を保存</button>
   <button id="proj-open">案件を開く</button>
   <input id="proj-file" type="file" accept=".json,application/json" hidden>
   <span id="kernel-status" role="status" data-phase="idle">計算エンジン: 待機中</span>
   <button id="about-open" title="ライセンス・第三者ソフトウェア">情報</button>
 </header>
+<dialog id="branches">
+  <h2>ブランチと版の記録 <span class="muted" id="br-slot"></span></h2>
+  <p class="muted">版 (コミット) を、変更理由つきで残します。 ブランチは、別の案を試す下書きの置き場です。 ブラウザ内にだけ保存され、外部には送信されません。 承認・改訂 (納品) は main で行います。</p>
+  <div id="br-body"></div>
+  <p class="warn-text" id="br-error" role="alert"></p>
+  <div class="dlg-foot"><button id="br-close">閉じる</button></div>
+</dialog>
 <dialog id="about">
   <h2>情報</h2>
   <p>テキスト → CAD。入力した内容はブラウザの中だけで処理され、外部には送信されません。</p>
