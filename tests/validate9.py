@@ -70,6 +70,13 @@ for cid, e in E.items():
             for ((v, a), _), w in zip(sols, want):
                 dv = max(dv, abs(v - w['volume']) / w['volume']); da = max(da, abs(a - w['area']) / w['area'])
             good = dv < 1e-4 and da < 1e-4
+        # 部品名: 「ASCII の識別名 + 日本語名」。 \X2\ を戻すと日本語名が読める (FreeCAD は戻さないので、先頭の ASCII で見分ける)
+        pn = [re.sub(r'\\X2\\([0-9A-F]+)\\X0\\', lambda m: bytes.fromhex(m.group(1)).decode('utf-16-be'), m0) for m0 in re.findall(r"PRODUCT\('([^']*)'", text)]
+        if not pn or not all(re.match(r'^[A-Za-z0-9_]+ ', n) for n in pn) or len(set(pn)) != len(pn):
+            good = False
+            print('   部品名:', pn)
+        elif fmt == 'AP242':
+            print('   部品名:', pn)
         bb = bbox(shp)
         db = max(abs(bb[i][j] - e['bbox'][i][j]) for i in range(2) for j in range(3))
         good = good and db < 1e-3
@@ -111,6 +118,23 @@ good = f.schema == 'IFC4' and all(cnt[k] == v for k, v in e['ifc'].items())
 print('IFC:', f.schema, cnt)
 if not good:
     fail(f'IFC の個数が期待と違います (期待 {e["ifc"]})')
+# 要素の名前: 具体的 (外壁 南・間仕切り 1・D1・W1 など)・ObjectType / Description / Tag が付く・名前が重複しない
+walls = sorted(w.Name for w in f.by_type('IfcWall'))
+want_walls = ['外壁 北', '外壁 南', '外壁 東', '外壁 西', '間仕切り 1']
+if walls != sorted(want_walls):
+    fail(f'壁の名前 {walls} (期待 {sorted(want_walls)})')
+if sorted(d.Name for d in f.by_type('IfcDoor')) != ['D1', 'D2'] or sorted(w.Name for w in f.by_type('IfcWindow')) != ['W1', 'W2', 'W3']:
+    fail('扉・窓の名前が D1 D2 / W1 W2 W3 ではありません')
+prods = [x for x in f.by_type('IfcProduct') if not x.is_a('IfcSite') and not x.is_a('IfcBuilding') and not x.is_a('IfcBuildingStorey')]
+for x in prods:
+    if not (x.Name and x.ObjectType and x.Description):
+        fail(f'{x.is_a()} {x.Name}: Name / ObjectType / Description のどれかが空です')
+    if not x.is_a('IfcSpace') and not x.Tag:
+        fail(f'{x.is_a()} {x.Name}: Tag が空です')
+names = [x.Name for x in prods if not x.is_a('IfcOpeningElement')]
+if len(set(names)) != len(names):
+    fail(f'要素の名前が重複しています: {names}')
+print('IFC 要素の名前:', sorted(names))
 areas = {}
 for sp in f.by_type('IfcSpace'):
     for rel in (sp.IsDefinedBy or []):

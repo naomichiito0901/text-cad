@@ -140,6 +140,7 @@ features の 3 番目 (chamfer): edges で選ばれた辺が 4 本です (expect
 - 中身: 6 つのケース (単品・組立・形状サンプル・穴サンプル・回転体・建築) の、STEP (AP242・AP214 の両方)・DXF・IFC (建築のみ)・入力 YAML と、**手順書.md** (FreeCAD・LibreCAD で何を開き、どこを見るか。体積・表面積・外形・個数の正解の値つき)、`expected.json` (正解の値)、`measured-by-app.json` (アプリが計測した値。参考)。
 - 正解の値は、アプリの計算エンジンを使わず、**解析式**で求めています (`tools/verify-pack/expected.py`。式は `tests/theory.py`)。
 - 自動の確認 (`tests/validate9.py`): 同じパックを、OpenCascade (STEP の体積・表面積・外形・立体の数・スキーマ)、ezdxf (DXF の読み込み・用紙・文字)、ifcopenshell (IFC の個数・室の床面積) で読み直し、正解の値と照合します。
+- **FreeCAD 1.1.4 (macOS) での確認で分かったこと** (人の確認): STEP・IFC の体積・面積・外形・個数は、すべて期待値どおり。 一方、FreeCAD は (1) STEP の日本語 (`\X2\…\X0\`) を戻さず、(2) IFC を IfcProject 1 個のオブジェクト (名前 = 案件名) として開き、(3) DXF の文字は設定「テキストと寸法をインポート」が OFF だと出さず、日本語は日本語対応フォントを選ばないと空白になり、R12 の `\U+XXXX` は戻しません。 これに合わせ、STEP の部品名は「ASCII の識別名 + 日本語名」(`A1_plate ベースプレート (A1)`)、IFC の要素名は「外壁 南」「間仕切り 1」「D1」「W1」(ObjectType・Description・Tag つき) にし、手順書を FreeCAD 中心に書き直しました。
 - 作り方: `python3 build.py` のあとで `node tools/verify-pack/make.js <出力フォルダ>` → `python3 tools/verify-pack/zip.py <出力フォルダ> <zip>`。 ケースは `tools/verify-pack/cases.js`、手順書の文章は `tools/verify-pack/procedure.js`。
 - **FreeCAD・LibreCAD での目視の確認は、人が手順書に沿って行います**(このリポジトリの CI には FreeCAD・LibreCAD が入っていないため)。結果は手順書の「結果の記録」に書いて知らせてください。
 
