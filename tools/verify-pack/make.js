@@ -31,10 +31,15 @@ async function build(outDir, indexHtml) {
       }
       if (w.drawings.some((x) => x.d.state !== 'done' && x.d.state !== undefined && x.d.state !== 'ok')) { /* 状態の名前は図面ごと。 下で notReady を確かめる */ }
       const files = [{ name: `${c.id}.yaml`, text: yaml }], base = c.id, info = { project: w.project.title };
-      info.drawings = w.drawings.map((dw) => ({ key: dw.key, label: dw.label, file: `${base}_${dw.key}.dxf`, scale: dw.d.scale, paper: dw.d.paper }));
+      info.drawings = w.drawings.map((dw) => ({ key: dw.key, label: dw.label, file: `${base}_${dw.key}.dxf`, fileR12: `${base}_${dw.key}_R12.dxf`, scale: dw.d.scale, paper: dw.d.paper, texts: dw.d.prims.filter((q) => q.t === 'text' && !q.view).map((q) => q.s) }));
       const bad = w.drawings.filter((x) => x.d.state === 'pending' || x.d.state === 'unavailable').map((x) => x.key);
       if (bad.length) throw new Error(`${c.id}: 図面が完成していません (${bad.join(', ')})`);
-      w.drawings.forEach((dw) => files.push({ name: `${base}_${dw.key}.dxf`, text: A.toDXF(dw.d.prims) }));
+      const b64 = (u8) => { let t = ''; for (let i = 0; i < u8.length; i += 8192) t += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(t); };
+      // DXF は 2 形式: 標準の R2010 (UTF-8) と、旧 CAD 互換の R12 (Shift_JIS)
+      w.drawings.forEach((dw) => {
+        files.push({ name: `${base}_${dw.key}.dxf`, b64: b64(A.toDXF(dw.d.prims, 'R2010')) });
+        files.push({ name: `${base}_${dw.key}_R12.dxf`, b64: b64(A.toDXF(dw.d.prims, 'R12')) });
+      });
       if (w.domain === 'mechanical') {
         const model = A.kernelModelOf(w.solids);
         info.parts = {};
@@ -52,7 +57,7 @@ async function build(outDir, indexHtml) {
     }, { c });
     const dir = path.join(outDir, c.id);
     fs.mkdirSync(dir, { recursive: true });
-    for (const f of res.files) fs.writeFileSync(path.join(dir, f.name), f.text);
+    for (const f of res.files) fs.writeFileSync(path.join(dir, f.name), f.b64 !== undefined ? Buffer.from(f.b64, 'base64') : f.text);
     measured[c.id] = res.info;
     console.log(`ok ${c.id}: ${res.files.map((f) => f.name).join(' ')}`);
   }

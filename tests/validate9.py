@@ -2,7 +2,7 @@
 解析式の期待値 (expected.json) と照合する。 FreeCAD・LibreCAD で人が確かめることを、OpenCascade・ezdxf・ifcopenshell で機械的に行う。
 
 - STEP (AP242・AP214): 有効 / 立体の数 / 立体ごとの体積・表面積 (1e-4) / 全体の外形 (1e-3 mm) / スキーマ
-- DXF: 読める (ezdxf の audit にエラーなし) / 用紙の外形 (図枠) / 文字 (期待の寸法の文字が最初の図面にある) / レイヤ
+- DXF (R2010 と R12 の両方): 読める (ezdxf の audit にエラーなし) / 形式・文字コード (R12 は cp932) / 用紙の外形 / 全文字が元に戻る (R12 は決めた置き換えだけ) / \\U+ を使わない / レイヤ
 - IFC: 読める / 個数 / 室の床面積
 - 手順書.md に、期待値の数字が書かれている
 """
@@ -85,30 +85,48 @@ for cid, e in E.items():
             fail(f'{cid} {fmt}: 不一致 (有効 {valid} / 立体 {len(sols)} 期待 {e["step_solids"]} / スキーマ {SCHEMA[fmt] in text.replace(chr(10), " ")})')
 
 print()
-print(f"{'DXF':34} {'用紙':>12} {'図形':>5} {'文字':>5} {'audit':>6} {'期待の文字':>10}")
+print(f"{'DXF':40} {'形式':6} {'用紙':>12} {'図形':>5} {'文字':>5} {'audit':>6} {'文字の往復':>10}")
+# R12 (Shift_JIS) に書けない字を、近い字に直す表 (src/core.js の DXF_SUBST と同じ内容を、ここで別に書いておく。 一致しなければ失敗する)
+SUBST = {'\u2014': '\u2015', '\u301c': '\uff5e', '\u2016': '\u2225', '\u2212': '\uff0d', '\u00a2': '\uffe0', '\u00a3': '\uffe1', '\u00ac': '\uffe2'}
+def sjis_ok(t):
+    try:
+        t.encode('cp932'); return True
+    except UnicodeEncodeError:
+        return False
+def r12_text(t):
+    return ''.join(c if sjis_ok(c) else SUBST.get(c, '?') for c in t)
 for cid, e in E.items():
     for k, dr in enumerate(M[cid]['drawings']):
-        fn = D + f'{cid}/{dr["file"]}'
-        doc = ezdxf.readfile(fn)
-        a = doc.audit()
-        ms = list(doc.modelspace())
-        texts = [x.dxf.text for x in ms if x.dxftype() == 'TEXT']
-        frame = [x for x in ms if x.dxftype() == 'LINE' and x.dxf.layer == 'FRAME']
-        xs = [p for x in frame for p in (x.dxf.start.x, x.dxf.end.x)]; ys = [p for x in frame for p in (x.dxf.start.y, x.dxf.end.y)]
-        w, h = (max(xs) - min(xs), max(ys) - min(ys)) if frame else (0, 0)
-        # 図枠は用紙の内側 (余白あり)。 用紙全体は 0〜420 x 0〜297 (A3)
-        allx = [p for x in ms if x.dxftype() == 'LINE' for p in (x.dxf.start.x, x.dxf.end.x)]
-        ally = [p for x in ms if x.dxftype() == 'LINE' for p in (x.dxf.start.y, x.dxf.end.y)]
-        paper = (round(max(allx) - min(allx)), round(max(ally) - min(ally)))
-        good = len(a.errors) == 0 and paper == (420, 297) and len(texts) > 5 and {'FRAME', 'TBLOCK'} <= {l.dxf.name for l in doc.layers}
-        miss = []
-        if k == 0:
-            miss = [t for t in e['dxf_main_texts'] if t not in texts]
-            good = good and not miss
-
-        print(f"{dr['file']:34} {paper[0]:>5}x{paper[1]:<5} {len(ms):5d} {len(texts):5d} {len(a.errors):6d} {('不足 ' + ','.join(miss)) if miss else 'ok':>10}")
-        if not good:
-            fail(f'{dr["file"]}: 不一致 (用紙 {paper} / audit {len(a.errors)} / 不足の文字 {miss})')
+        want_all = dr['texts']
+        for fmt, name in (('R2010', dr['file']), ('R12', dr['fileR12'])):
+            fn = D + f'{cid}/{name}'
+            raw = open(fn, 'rb').read()
+            doc = ezdxf.readfile(fn)
+            a = doc.audit()
+            ms = list(doc.modelspace())
+            texts = [x.dxf.text for x in ms if x.dxftype() == 'TEXT']
+            frame = [x for x in ms if x.dxftype() == 'LINE' and x.dxf.layer == 'FRAME']
+            allx = [p for x in ms if x.dxftype() == 'LINE' for p in (x.dxf.start.x, x.dxf.end.x)]
+            ally = [p for x in ms if x.dxftype() == 'LINE' for p in (x.dxf.start.y, x.dxf.end.y)]
+            paper = (round(max(allx) - min(allx)), round(max(ally) - min(ally)))
+            want = want_all if fmt == 'R2010' else [r12_text(t) for t in want_all]
+            version = {'R2010': 'AC1024', 'R12': 'AC1009'}[fmt]
+            enc_ok = doc.dxfversion == version and (doc.encoding == 'cp932' if fmt == 'R12' else True)
+            nosub = b'\\U+' not in raw  # \U+XXXX の書き方は使わない
+            # 往復: 読み直した文字が、元の文字と一致する (R12 は、cp932 に無い字だけ決めた字に置き換わる)
+            rt = texts == want
+            unconv = [t for t in want_all if fmt == 'R12' and any((not sjis_ok(c)) and c not in SUBST for c in t)]
+            good = len(a.errors) == 0 and paper == (420, 297) and len(texts) > 5 and {'FRAME', 'TBLOCK'} <= {l.dxf.name for l in doc.layers} and enc_ok and nosub and rt and not unconv
+            if k == 0:
+                miss = [t for t in e['dxf_main_texts'] if t not in texts]
+                good = good and not miss
+            print(f"{name:40} {fmt:6} {paper[0]:>5}x{paper[1]:<5} {len(ms):5d} {len(texts):5d} {len(a.errors):6d} {'ok' if rt else 'NG':>10}")
+            if not good:
+                bad = [(w, t) for w, t in zip(want, texts) if w != t][:3]
+                fail(f'{name}: 不一致 (用紙 {paper} / audit {len(a.errors)} / 版 {doc.dxfversion} {doc.encoding} / \\U+ なし {nosub} / 往復 {rt} {bad} / Shift_JIS に書けない字 {unconv[:3]})')
+            if fmt == 'R2010' and k == 0:  # 日本語が実際に含まれる (空でない) ことの確認
+                if not any(any(ord(c) > 0x3000 for c in t) for t in texts):
+                    fail(f'{name}: 日本語の文字がありません')
 
 print()
 e = E['6_arch']

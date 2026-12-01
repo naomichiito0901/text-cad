@@ -49,7 +49,7 @@ function firstDiff(a, b) {
     const now = await p.evaluate(() => {
       const A = window.__cad, wf = A.wf, d = new Date(), today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
       const norm = (t) => t.split(today).join('<TODAY>');
-      return { drawings: wf.drawings.map((dw) => ({ key: dw.key, state: dw.d.state, need: dw.d.need, have: dw.d.have, scale: dw.d.scale, dxf: norm(A.toDXF(dw.d.prims)), svg: norm(A.sheetSVG(dw.d)) })), w24: wf.rules.find((r) => r.id === 'W24') };
+      return { drawings: wf.drawings.map((dw) => ({ key: dw.key, state: dw.d.state, need: dw.d.need, have: dw.d.have, scale: dw.d.scale, dxf: norm(A.toDXFText(dw.d.prims)), svg: norm(A.sheetSVG(dw.d)) })), w24: wf.rules.find((r) => r.id === 'W24') };
     });
     const g = gold[k], bad = [];
     if (g.drawings.length !== now.drawings.length) bad.push(`図面の数 ${g.drawings.length}/${now.drawings.length}`);

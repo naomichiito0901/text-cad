@@ -38,19 +38,22 @@ function parseProject(spec) {
   // STEP の形式 (機械部品の 3D モデルの出力)。 省略時は AP242 (標準)。 AP214 は旧来の CAD との互換用
   const sf = (sstr(p.step_format) || 'AP242').toUpperCase().replace(/[\s_-]+/g, '');
   if (!['AP242', 'AP214'].includes(sf)) fail('project の step_format は AP242 または AP214 のどちらかです (省略すると AP242)');
+  // DXF の形式。 省略時は R2010 (UTF-8)。 R12 は旧 CAD 互換 (日本語環境向け。 Shift_JIS で書く)
+  const df = (sstr(p.dxf_format) || 'R2010').toUpperCase().replace(/[\s_-]+/g, '');
+  if (!DXF_FORMATS.includes(df)) fail('project の dxf_format は R2010 または R12 のどちらかです (省略すると R2010)');
   const dimensions = sstr(spec.dimensions) || 'auto';
   if (!['auto', 'none'].includes(dimensions)) fail('dimensions は auto か none です');
   return {
     title: sstr(p.title), drawing_no: sstr(p.drawing_no), material: sstr(p.material),
     designer: sstr(p.designer), drafter: sstr(p.drafter), date: sstr(p.date), due: sstr(p.due),
     standard: sstr(p.standard), general_tolerance: sstr(p.general_tolerance), finish: sstr(p.finish),
-    rev: sstr(p.rev), step_format: sf, paper, scale, notes: notes.map(sstr).filter(Boolean), dimensions,
+    rev: sstr(p.rev), step_format: sf, dxf_format: df, paper, scale, notes: notes.map(sstr).filter(Boolean), dimensions,
   };
 }
 const PROJECT_FIELDS = [
   ['title', '図名'], ['drawing_no', '図番'], ['material', '材質'], ['designer', '設計者'],
   ['drafter', '作図者'], ['date', '作成日'], ['due', '納期'], ['standard', '図面規格'],
-  ['general_tolerance', '普通公差'], ['finish', '表面粗さ(一般)'], ['rev', '版'], ['step_format', 'STEP の形式'],
+  ['general_tolerance', '普通公差'], ['finish', '表面粗さ(一般)'], ['rev', '版'], ['step_format', 'STEP の形式'], ['dxf_format', 'DXF の形式'],
 ];
 
 /* ---------- 立体の整理 (ワールド座標) ---------- */
@@ -642,6 +645,7 @@ function runChecks(ctx) {
   // 1 つの部品を構成する立体は融合して出力する。 離れていて融合できない立体があるときは、別の立体のまま出力するので知らせる
   const apart = ((interference && interference.parts) || []).filter((x) => x.solids > 1);
   if (ctx.featUnmapped) add('W24', 'features の寸法を、すべて自動で記入できている', 'warn', !ctx.featUnmapped.length, `自動で寸法を記入できないフィーチャー: ${ctx.featUnmapped.join(' / ')}。 全体の寸法だけを記入しました。 dim: で面と面の距離を追加できます`);
+  addDxfRule(add, P, drawings);
   add('W23', '1 つの部品に離れた立体がない', 'warn', !apart.length, apart.map((x) => `部品「${x.name}」に離れた立体があります (${x.solids} 個。別の立体のまま出力します)`).join(' / '));
   add('I01', '穴の公差・はめあいの指定', 'info', !fitMiss.length, `未指定 (普通公差になります): ${fitMiss.join('、')}`);
   add('I02', '注記の記入', 'info', P.notes.length > 0, 'project の notes に加工指示を書けます');
@@ -651,6 +655,13 @@ function runChecks(ctx) {
       fits.map((f) => `${f.shaft} ⇔ ${f.hole}: φ${nf(f.dShaft)}${f.tol ? ' ' + f.tol : ''} / φ${nf(f.dHole)}${f.fit ? ' ' + f.fit : ''} → ${f.clearance > 0 ? 'すきま ' + nf(f.clearance) : f.clearance < 0 ? 'しめしろ ' + nf(-f.clearance) : 'すきま 0'} mm`).join(' / '));
   }
   return rules;
+}
+
+// R12 (Shift_JIS) で書けない文字が図面にあるとき、知らせる (R2010 は UTF-8 なので、すべて書ける)
+function addDxfRule(add, P, drawings) {
+  if (P.dxf_format !== 'R12') return;
+  const bad = [...new Set(drawings.flatMap((dw) => dxfUnencodable(dw.d.prims)))];
+  add('W25', 'DXF (R12) の文字がすべて Shift_JIS で書ける', 'warn', !bad.length, `書けない文字: ${bad.map((c) => `「${c}」(U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')})`).join(' ')}。 DXF では ? になります。 別の字に直すか、dxf_format: R2010 にしてください`);
 }
 
 /* ---------- 案件・版・承認 ---------- */
