@@ -819,13 +819,14 @@ function brRender() {
   const r = brEnsure(), dirty = repoDirty(r, ed.value), head = repoHead(r);
   $('br-slot').textContent = `(${slot === 'mechanical' ? '機械部品' : slot === 'architecture' ? '建築' : slot})`;
   const short = (t) => (t || '').replace('T', ' ').slice(0, 16);
-  const names = Object.keys(r.branches);
+  const names = Object.keys(r.branches), confs = findConflicts(ed.value);
   brBody.innerHTML = `
     <div class="br-row">今のブランチ: <span class="br-cur" id="br-cur">${E(r.current)}</span> / 先頭の版: <code>${E(head.id)}</code>「${E(head.reason)}」 ${dirty ? '<span class="chip warn" id="br-dirty">未保存の変更あり</span>' : '<span class="chip ok" id="br-clean">変更なし</span>'}</div>
-    <h3>版を保存 (コミット)</h3>
-    <div class="br-row"><input id="br-reason" type="text" size="44" placeholder="変更理由 (必須。 例: M6 ボルトとの干渉回避のため穴径を 7.0 に)"><input id="br-author" type="text" size="12" placeholder="作成者" value="${E(r.author || '')}"><button id="br-commit" class="primary" ${dirty ? '' : 'disabled'}>版を保存</button></div>
+    ${r.merging ? `<div class="br-row" id="br-merging"><b>マージ中</b>: ブランチ「${E(r.merging.name)}」を「${E(r.current)}」に取り込んでいます。 ${confs.length ? `<span class="chip ng" id="br-nconf">競合 ${confs.length} 件が未解決</span>` : '<span class="chip ok" id="br-noconf">競合なし</span>'} <button data-bact="abort">マージをやめる</button></div>${confs.map((c, i) => `<div class="br-conf" data-ci="${i}"><div><b>競合 ${i + 1}</b> (入力欄の ${c.from + 1}〜${c.to + 1} 行目)</div><div class="br-cols"><pre>自分 (${E(r.current)})\n${E(c.ours.join('\n'))}</pre><pre>共通の祖先\n${E(c.base.join('\n'))}</pre><pre>相手 (${E(r.merging.name)})\n${E(c.theirs.join('\n'))}</pre></div><div class="br-row"><button data-bact="resolve" data-i="${i}" data-how="ours">自分の側にする</button><button data-bact="resolve" data-i="${i}" data-how="theirs">相手の側にする</button><button data-bact="resolve" data-i="${i}" data-how="both">両方 (自分→相手)</button><button data-bact="resolve" data-i="${i}" data-how="both-rev">両方 (相手→自分)</button></div></div>`).join('')}<p class="muted">入力欄の YAML を直接直しても解決できます (<code>&lt;&lt;&lt;&lt;&lt;&lt;&lt;</code> から <code>&gt;&gt;&gt;&gt;&gt;&gt;&gt;</code> の目印の行をすべて消す)。</p>` : ''}
+    <h3>${r.merging ? 'マージを確定 (コミット)' : '版を保存 (コミット)'}</h3>
+    <div class="br-row"><input id="br-reason" type="text" size="44" placeholder="変更理由 (必須。 例: M6 ボルトとの干渉回避のため穴径を 7.0 に)" value="${r.merging ? E(`ブランチ「${r.merging.name}」をマージ`) : ''}"><input id="br-author" type="text" size="12" placeholder="作成者" value="${E(r.author || '')}"><button id="br-commit" class="primary" ${(dirty || r.merging) && !confs.length ? '' : 'disabled'}>${r.merging ? 'マージを確定' : '版を保存'}</button></div>
     <h3>ブランチ</h3>
-    <table id="br-list"><tr><th>名前</th><th>先頭の版</th><th></th></tr>${names.map((n) => { const c = repoHead(r, n); return `<tr data-br="${E(n)}"><td>${n === r.current ? '● ' : ''}${E(n)}</td><td><code>${E(c.id)}</code> ${E(c.reason)} <span class="muted">(${short(c.at)})</span></td><td>${n === r.current ? '' : `<button data-bact="switch" data-name="${E(n)}">切り替える</button> `}${n === MAIN_BRANCH || n === r.current ? '' : `<button data-bact="delete" data-name="${E(n)}">削除</button>`}</td></tr>`; }).join('')}</table>
+    <table id="br-list"><tr><th>名前</th><th>先頭の版</th><th></th></tr>${names.map((n) => { const c = repoHead(r, n); return `<tr data-br="${E(n)}"><td>${n === r.current ? '● ' : ''}${E(n)}</td><td><code>${E(c.id)}</code> ${E(c.reason)} <span class="muted">(${short(c.at)})</span></td><td>${n === r.current ? '' : `<button data-bact="switch" data-name="${E(n)}">切り替える</button> ${r.merging ? '' : `<button data-bact="merge" data-name="${E(n)}">このブランチを取り込む (マージ)</button> `}`}${n === MAIN_BRANCH || n === r.current ? '' : `<button data-bact="delete" data-name="${E(n)}">削除</button>`}</td></tr>`; }).join('')}</table>
     <div class="br-row"><label class="chk"><input id="br-discard" type="checkbox"> 未保存の変更を捨てて切り替える</label></div>
     <div class="br-row"><input id="br-new" type="text" size="20" placeholder="新しいブランチ名"><button id="br-create">今の版から作る</button></div>
     <h3>履歴 (${E(r.current)})</h3>
@@ -840,16 +841,30 @@ brDlg.addEventListener('click', (e) => {
   try {
     const r = brEnsure();
     if (t.id === 'br-commit') {
-      repoCommit(r, ed.value, $('br-reason').value, ($('br-author').value || '').trim(), new Date().toISOString());
-      texts[slot] = ed.value; persist();
+      if (findConflicts(ed.value).length) throw new Error('競合が残っています。 解決してから確定してください');
+      repoCommit(r, ed.value, $('br-reason').value, ($('br-author').value || '').trim(), new Date().toISOString(), r.merging ? [r.branches[r.merging.name] || r.merging.theirs] : []);
+      r.merging = null; texts[slot] = ed.value; persist();
     } else if (t.id === 'br-create') {
+      if (r.merging) throw new Error('マージ中です。 確定するか、マージをやめてからブランチを作ってください');
       repoCreateBranch(r, $('br-new').value); persist();
+    } else if (t.dataset.bact === 'merge') {
+      if (repoDirty(r, ed.value)) throw new Error('未保存の変更があります。 先に「版を保存」してからマージしてください');
+      const plan = repoMergePlan(r, t.dataset.name);
+      if (plan.kind === 'same') throw new Error(`「${t.dataset.name}」の内容は、すでにこのブランチに入っています`);
+      if (plan.kind === 'ff') { r.branches[r.current] = plan.theirs; brLoad(plan.text); brErr(`早送り: 「${t.dataset.name}」の先頭の版に進めました`); }
+      else { r.merging = { name: t.dataset.name, theirs: plan.theirs }; brLoad(plan.text); brErr(plan.conflicts ? `競合が ${plan.conflicts} 件あります。 解決してから確定してください` : '競合はありません。 入力欄の内容を確かめて、変更理由を書いて確定してください'); }
+    } else if (t.dataset.bact === 'resolve') {
+      brLoad(resolveConflict(ed.value, +t.dataset.i, t.dataset.how));
+    } else if (t.dataset.bact === 'abort') {
+      brLoad(repoHead(r).text); r.merging = null; persist();
     } else if (t.dataset.bact === 'switch') {
+      if (r.merging) throw new Error('マージ中です。 確定するか、マージをやめてから切り替えてください');
       brLoad(repoCheckout(r, t.dataset.name, ed.value, $('br-discard').checked));
     } else if (t.dataset.bact === 'delete') {
       repoDeleteBranch(r, t.dataset.name); persist();
     } else if (t.dataset.bact === 'from') {
       const c = r.commits[t.dataset.id];
+      if (r.merging) throw new Error('マージ中です。 確定するか、マージをやめてからブランチを作ってください');
       if (repoDirty(r, ed.value) && !$('br-discard').checked) throw new Error('未保存の変更があります。 先に「版を保存」するか、「未保存の変更を捨てて切り替える」を選んでください');
       repoCreateBranch(r, $('br-new').value, c.id);
       brLoad(c.text);
@@ -864,7 +879,7 @@ brLabel();
 window.__cad = {
   get lastCopied() { return lastCopied; },
   kernel: Kernel,
-  get repos() { return store.repos; }, repoApi: { repoInit, repoCommit, repoCreateBranch, repoCheckout, repoDeleteBranch, repoLog, repoHead, repoDirty, repoAncestors, repoValid, branchNameError },
+  get repos() { return store.repos; }, repoApi: { repoInit, repoCommit, repoCreateBranch, diff3Merge, mergeMarked, findConflicts, resolveConflict, repoMergePlan, repoMergeBase, repoCheckout, repoDeleteBranch, repoLog, repoHead, repoDirty, repoAncestors, repoValid, branchNameError },
   run, goStep, kernelExport, interferenceFor, floatingParts,
   // 干渉の計算が終わるまで待つ (テスト用)
   settled: async () => { for (let i = 0; i < 2000 && wf && ((wf.interference && wf.interference.state === 'pending') || (wf.drawings && wf.drawings.some((x) => x.d.state === 'pending'))); i++) await new Promise((r) => setTimeout(r, 30)); }, kernelModelOf, get cur() { return cur; }, get wf() { return wf; }, store, toDXF, toDXFText, dxfUnencodable, dxfSjisText, DXF_FORMATS, toSTL, makeZip, sheetSVG,

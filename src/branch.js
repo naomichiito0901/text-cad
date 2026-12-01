@@ -94,3 +94,116 @@ function repoLog(repo, name = repo.current) {
   const reach = repoAncestors(repo, repo.branches[name]);
   return repo.order.filter((id) => reach.has(id)).reverse().map((id) => repo.commits[id]);
 }
+
+/* ---------- 4-2: マージ (行単位の 3-way マージ = diff3) ---------- */
+// 2 つの版の「共通の祖先」のうち、いちばん新しいもの。 なければ null
+function repoMergeBase(repo, a, b) {
+  const A = repoAncestors(repo, a), B = repoAncestors(repo, b);
+  const common = [...A].filter((x) => B.has(x));
+  if (!common.length) return null;
+  // ほかの共通の祖先の祖先になっているものは除く (残ったものが「最も近い共通の祖先」)
+  const covered = new Set();
+  common.forEach((c) => repoAncestors(repo, c).forEach((x) => { if (x !== c) covered.add(x); }));
+  const best = common.filter((c) => !covered.has(c));
+  return best.sort((x, y) => repo.order.indexOf(y) - repo.order.indexOf(x))[0];
+}
+// 2 つの行の列の、一致する行の組 [[i, j], ...] (最長共通部分列)。 前後の同じ行を先に除き、残りが大きすぎるときは「全部違う」とみなす (競合が増えるだけで、誤った統合にはならない)
+function lcsPairs(a, b) {
+  let s = 0;
+  while (s < a.length && s < b.length && a[s] === b[s]) s++;
+  let ea = a.length, eb = b.length;
+  while (ea > s && eb > s && a[ea - 1] === b[eb - 1]) { ea--; eb--; }
+  const pairs = [];
+  for (let i = 0; i < s; i++) pairs.push([i, i]);
+  const n = ea - s, m = eb - s;
+  if (n > 0 && m > 0 && n * m <= 6e6) {
+    const w = m + 1, dp = new Int32Array((n + 1) * w);
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i * w + j] = a[s + i] === b[s + j] ? dp[(i + 1) * w + j + 1] + 1 : Math.max(dp[(i + 1) * w + j], dp[i * w + j + 1]);
+    let i = 0, j = 0;
+    while (i < n && j < m) {
+      if (a[s + i] === b[s + j]) { pairs.push([s + i, s + j]); i++; j++; } else if (dp[(i + 1) * w + j] >= dp[i * w + j + 1]) i++; else j++;
+    }
+  }
+  for (let k = 0; k < a.length - ea; k++) pairs.push([ea + k, eb + k]);
+  return pairs;
+}
+// もと (base) から相手 (other) への変更のまとまり: [{ a0, a1 (base の範囲), b0, b1 (other の範囲) }]
+function diffHunks(base, other) {
+  const out = [];
+  let i = 0, j = 0;
+  for (const [pi, pj] of [...lcsPairs(base, other), [base.length, other.length]]) {
+    if (pi > i || pj > j) out.push({ a0: i, a1: pi, b0: j, b1: pj });
+    i = pi + 1; j = pj + 1;
+  }
+  return out;
+}
+// 3-way マージ: parts = [{ type: 'ok', lines }, { type: 'conflict', ours, theirs, base }]。 隣り合う変更 (接する・重なる) で、内容が違うものは競合
+function diff3Merge(baseText, oursText, theirsText) {
+  const base = baseText.split('\n'), ours = oursText.split('\n'), theirs = theirsText.split('\n');
+  const hO = diffHunks(base, ours), hT = diffHunks(base, theirs), parts = [];
+  const push = (lines) => { if (lines.length) { const last = parts[parts.length - 1]; if (last && last.type === 'ok') last.lines.push(...lines); else parts.push({ type: 'ok', lines: [...lines] }); } };
+  const apply = (hunks, other, start, end) => { const out = []; let cur = start; hunks.forEach((h) => { out.push(...base.slice(cur, h.a0), ...other.slice(h.b0, h.b1)); cur = h.a1; }); out.push(...base.slice(cur, end)); return out; };
+  let pos = 0, i = 0, j = 0;
+  while (i < hO.length || j < hT.length) {
+    const start = Math.min(i < hO.length ? hO[i].a0 : Infinity, j < hT.length ? hT[j].a0 : Infinity);
+    let end = start; const gO = [], gT = [];
+    for (let moved = true; moved;) {
+      moved = false;
+      while (i < hO.length && hO[i].a0 <= end) { gO.push(hO[i]); end = Math.max(end, hO[i].a1); i++; moved = true; }
+      while (j < hT.length && hT[j].a0 <= end) { gT.push(hT[j]); end = Math.max(end, hT[j].a1); j++; moved = true; }
+    }
+    push(base.slice(pos, start));
+    const o = apply(gO, ours, start, end), t = apply(gT, theirs, start, end);
+    if (!gT.length) push(o); else if (!gO.length) push(t); else if (o.join('\n') === t.join('\n')) push(o);
+    else parts.push({ type: 'conflict', ours: o, theirs: t, base: base.slice(start, end) });
+    pos = end;
+  }
+  push(base.slice(pos));
+  return { parts, conflicts: parts.filter((p) => p.type === 'conflict').length };
+}
+// 競合の目印つきの文章 (labels: { ours, theirs })
+function mergeMarked(parts, labels = {}) {
+  const out = [];
+  parts.forEach((p) => {
+    if (p.type === 'ok') out.push(...p.lines);
+    else out.push(`<<<<<<< 自分 (${labels.ours || 'ours'})`, ...p.ours, '||||||| 共通の祖先', ...p.base, '=======', ...p.theirs, `>>>>>>> 相手 (${labels.theirs || 'theirs'})`);
+  });
+  return out.join('\n');
+}
+// 文章の中の競合の目印の場所: [{ from, to (行番号。to は閉じの行), ours, base, theirs }]
+function findConflicts(text) {
+  const L = text.split('\n'), out = [];
+  for (let i = 0; i < L.length; i++) {
+    if (!/^<<<<<<< /.test(L[i])) continue;
+    const c = { from: i, ours: [], base: [], theirs: [], to: -1 };
+    let mode = 'ours', k = i + 1;
+    for (; k < L.length; k++) {
+      if (/^\|\|\|\|\|\|\| /.test(L[k]) && mode === 'ours') mode = 'base';
+      else if (L[k] === '=======' && mode !== 'theirs') mode = 'theirs';
+      else if (/^>>>>>>> /.test(L[k]) && mode === 'theirs') { c.to = k; break; } else c[mode].push(L[k]);
+    }
+    if (c.to < 0) break;
+    out.push(c); i = c.to;
+  }
+  return out;
+}
+// n 番目の競合を、how ('ours' | 'theirs' | 'both' | 'both-rev' | 'base') で解決した文章
+function resolveConflict(text, n, how) {
+  const L = text.split('\n'), c = findConflicts(text)[n];
+  if (!c) throw new Error('その競合はありません');
+  const pick = { ours: c.ours, theirs: c.theirs, both: [...c.ours, ...c.theirs], 'both-rev': [...c.theirs, ...c.ours], base: c.base }[how];
+  if (!pick) throw new Error('解決の方法が違います');
+  return [...L.slice(0, c.from), ...pick, ...L.slice(c.to + 1)].join('\n');
+}
+// マージの準備: 'same' (すでに取り込み済み) / 'ff' (早送り: そのまま相手の版へ) / 'merge' (3-way)。 merge は、競合の目印つきの text も返す
+function repoMergePlan(repo, theirsName) {
+  const ours = repo.branches[repo.current], theirs = repo.branches[theirsName];
+  if (!theirs) throw new Error(`ブランチ「${theirsName}」はありません`);
+  if (theirsName === repo.current) throw new Error('自分自身にはマージできません');
+  if (repoAncestors(repo, ours).has(theirs)) return { kind: 'same' };
+  if (repoAncestors(repo, theirs).has(ours)) return { kind: 'ff', theirs, text: repo.commits[theirs].text };
+  const baseId = repoMergeBase(repo, ours, theirs);
+  const baseText = baseId ? repo.commits[baseId].text : '';
+  const r = diff3Merge(baseText, repo.commits[ours].text, repo.commits[theirs].text);
+  return { kind: 'merge', theirs, base: baseId, conflicts: r.conflicts, text: mergeMarked(r.parts, { ours: repo.current, theirs: theirsName }) };
+}
