@@ -668,13 +668,16 @@ async function init({ wasm, glue, replicad }) {
   const bin = await gunzipIfNeeded(wasm);
   post({ type: 'progress', stage: '初期化中' });
   (0, eval)(glue); // 起動用 JS (補正済み)。 globalThis.__OCModule を定義する
-  const OC = await globalThis.__OCModule({
+  // WASM の読み込み・初期化に失敗 (壊れたファイル・古いブラウザ・メモリ不足など) したときは、待ち続けずに失敗として知らせる
+  let failInit;
+  const failed = new Promise((_, rej) => { failInit = rej; });
+  const OC = await Promise.race([globalThis.__OCModule({
     // WASM は同梱のバイナリを使い、外部への取得は一切行わない
     instantiateWasm(imports, done) {
-      WebAssembly.instantiate(bin, imports).then((r) => done(r.instance, r.module));
+      try { WebAssembly.instantiate(bin, imports).then((r) => done(r.instance, r.module), (err) => failInit(err)); } catch (err) { failInit(err); }
       return {};
     },
-  });
+  }), failed]);
   (0, eval)(replicad); // UMD。 self.replicad を定義する
   R = globalThis.replicad;
   R.setOC(OC);

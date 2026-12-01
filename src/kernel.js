@@ -126,13 +126,25 @@ const Kernel = (() => {
     return ready;
   }
 
-  // 失敗しても画面は旧実装のまま使える。 コンソールの error にはせず、状態表示にだけ出す
+  // 失敗したときは、コンソールの error にはせず、状態表示と案内 (guide) にだけ出す
   function fail(err) {
     set('error', 0, '計算エンジン: 使えません');
     state.detail = String((err && err.message) || err);
     listeners.forEach((f) => f(state));
     rejectReady(err);
     pending.forEach((p) => p.rej(err)); pending.clear();
+  }
+
+  // 計算エンジンが使えないとき、画面に出す案内 (原因の見立て + 使える方法)。 WASM の読み込み・初期化の失敗 (古いブラウザ・メモリ不足など) でも同じ
+  const SITE = 'https://naomichiito0901.github.io/text-cad/';
+  function guide() {
+    const d = String(state.detail || '');
+    let cause = '';
+    if (typeof WebAssembly === 'undefined') cause = 'このブラウザは WebAssembly に対応していません (ブラウザを新しいものに更新してください)';
+    else if (/memory|メモリ|allocation|RangeError/i.test(d)) cause = 'メモリが足りない可能性があります (ほかのタブやアプリを閉じてから、読み込み直してください)';
+    else if (location.protocol === 'file:') cause = 'Web 版を file:// で開いているため、計算エンジンを読み込めません';
+    else if (d) cause = `読み込み・初期化に失敗しました (${d.slice(0, 80)}。 古いブラウザや通信の不調が考えられます)`;
+    return `${cause ? cause + '。 ' : ''}次のどちらかで開くと使えます: (1) 公開サイト ${SITE} を開く (2) オフライン版 text-cad-offline.zip (公開サイトの「情報」からダウンロード) を展開し、中の index.html を開く`;
   }
 
   // 3D 表示・出力のように計算エンジンを使う処理は、これで準備完了を待つ
@@ -150,6 +162,7 @@ const Kernel = (() => {
     start,
     ready,
     call,
+    guide,
     get state() { return state; },
     get threadMode() { return threadMode; },
     onStatus(f) { listeners.push(f); f(state); },

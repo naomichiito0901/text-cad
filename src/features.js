@@ -351,7 +351,7 @@ function featuresFromLegacy(legacy) {
   }));
   const entry = featureInfoFor(featParts.map((p) => ({ key: p.key, features: p.features, placements: null }))); // 計算エンジンで形を求める (非同期)
   if (entry.state === 'error') fail(entry.error);
-  if (entry.state === 'unavailable') fail('形は計算エンジンで作ります。 計算エンジンを読み込めなかったため、使えません (ページを読み込み直してください)');
+  if (entry.state === 'unavailable') fail(`形は計算エンジンで作ります。 計算エンジンを読み込めなかったため、使えません。 ${Kernel.guide()}`);
   const info = entry.state === 'done' ? entry.info : null;
   const defMechs = legacy.assembly ? legacy.assembly.defs.map((d) => d.mech) : [legacy];
   return {
@@ -386,7 +386,7 @@ function parseFeatureMech(spec) {
   }
   const entry = featureInfoFor(featParts); // 計算エンジンで形を求める (非同期)。 求まるまでは featState: 'pending'
   if (entry.state === 'error') fail(entry.error);
-  if (entry.state === 'unavailable') fail('features の形は、計算エンジンで作ります。 計算エンジンを読み込めなかったため、使えません (ページを読み込み直してください。 Web 版を file:// で開いている場合は、オフライン版を使ってください)');
+  if (entry.state === 'unavailable') fail(`features の形は、計算エンジンで作ります。 計算エンジンを読み込めなかったため、使えません。 ${Kernel.guide()}`);
   const info = entry.state === 'done' ? entry.info : null;
   const mech = { features: true, boxes: [], cyls: [], featParts, featInfo: info, featState: entry.state, ann: null };
   if (info) { // 寸法の自動記入のための、形の記述 (box / cylinder / 穴 / 長穴) に直す

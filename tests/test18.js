@@ -36,6 +36,7 @@ const results = [];
     ['offline-main', 'file://' + path.join(root, 'dist-offline/index.html') + '?kernel=main'], // Worker を使わない経路 (Safari の file:// と同じ)
     ['web-slow', base + 'index.html', true], // WASM の取得を遅らせ、読み込み中の編集を確認する
     ['web-file', 'file://' + path.join(root, 'dist/index.html')],
+    ['web-badwasm', base + 'index.html', 'bad'], // WASM が壊れている (読み込み・初期化に失敗する) 場合
   ];
   const errs = [];
   for (const [name, url, slow] of targets) {
@@ -44,7 +45,8 @@ const results = [];
     p.on('pageerror', (e) => errs.push(`[${name}] pageerror: ${e.message}`));
     p.on('console', (m) => { if (m.type() === 'error') errs.push(`[${name}] console: ${m.text()}`); });
     p.on('request', (r) => { const u = r.url(); if (!/^(file:|blob:|data:)/.test(u) && !u.startsWith(base)) external.push(u); });
-    if (slow) await p.route('**/kernel/occt.wasm.gz', async (route) => { if (route.request().method() === 'GET') await new Promise((r) => setTimeout(r, 4000)); route.continue(); });
+    if (slow === 'bad') await p.route('**/kernel/occt.wasm.gz', (route) => route.fulfill({ status: 200, contentType: 'application/octet-stream', body: Buffer.from('this is not wasm') }));
+    else if (slow) await p.route('**/kernel/occt.wasm.gz', async (route) => { if (route.request().method() === 'GET') await new Promise((r) => setTimeout(r, 4000)); route.continue(); });
     const t0 = Date.now();
     await p.goto(url);
     // 読み込み中でも YAML を編集でき、図面 (外形) が更新される
@@ -60,10 +62,11 @@ const results = [];
     const st = await p.evaluate(() => ({ ...window.__cad.kernel.state }));
     const label = await p.textContent('#kernel-status');
     const r = { name, phaseAtEdit, phase: st.phase, ms, label, externalRequests: external.length, editWorks };
-    if (name === 'web-file') r.errText = errText.slice(0, 60);
-    if (name === 'web-file') {
+    if (name === 'web-file' || name === 'web-badwasm') r.errText = errText.slice(0, 60);
+    if (name === 'web-file' || name === 'web-badwasm') {
       // Web 版を file:// で開いた場合: 計算エンジンは使えない。 形は計算エンジンだけで作るため (5-5)、使えない理由を表示する
-      r.ok = st.phase === 'error' && /使えません/.test(label) && /計算エンジン/.test(errText);
+      // 使える方法 (公開サイトの URL・オフライン版 text-cad-offline.zip) を案内する
+      r.ok = st.phase === 'error' && /使えません/.test(label) && /計算エンジン/.test(errText) && /公開サイト https:\/\//.test(errText) && /text-cad-offline\.zip/.test(errText);
     } else {
       r.ok = st.phase === 'ready' && external.length === 0 && (!slow || (phaseAtEdit === 'loading' && r.editWorks));
       if (r.ok) {

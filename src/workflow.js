@@ -352,7 +352,7 @@ function buildDrawing(S, proj, revRows, opts = {}) {
       [[VIEWS.front, h.x], [VIEWS.right, h.y]].forEach(([V, uc]) => [-1, 1].forEach((sg) => LNu(V.map(uc + sg * rr, o.z1), V.map(uc + sg * rr, zt), 'HIDDEN')));
     }));
   } else {
-    T(vw.state === 'pending' ? '三面図の線を計算中です (計算エンジンの読み込みが終わるまでお待ちください)' : '計算エンジンが使えないため、三面図の線を描けません (ページを読み込み直してください)', (fl + fr) / 2, fb + TBH + 12, 4.5, { layer: 'TEXT' });
+    T(vw.state === 'pending' ? '三面図の線を計算中です (計算エンジンの読み込みが終わるまでお待ちください)' : '計算エンジンが使えないため、三面図の線を描けません (公開サイトまたはオフライン版で開いてください)', (fl + fr) / 2, fb + TBH + 12, 4.5, { layer: 'TEXT' });
   }
 
   if (opts.cuts && opts.cuts.length) drawCutLines(prims, opts.cuts, TX, TY, xmin, xmax, ymin, ymax);

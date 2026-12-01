@@ -35,7 +35,7 @@ async function kernelOrNone(wf, fileName, what) {
   }
   if (Kernel.state.phase === 'ready') {
     try { return { data: (await kernelExport(wf, fileName))[what], reason }; } catch (e) { reason = String((e && e.message) || e); }
-  } else reason = '計算エンジンを読み込めませんでした。 ページを読み込み直してください';
+  } else reason = `計算エンジンを読み込めませんでした。 ${Kernel.guide()}`;
   return { data: null, reason };
 }
 
