@@ -826,12 +826,47 @@ function brRender() {
     <h3>${r.merging ? 'マージを確定 (コミット)' : '版を保存 (コミット)'}</h3>
     <div class="br-row"><input id="br-reason" type="text" size="44" placeholder="変更理由 (必須。 例: M6 ボルトとの干渉回避のため穴径を 7.0 に)" value="${r.merging ? E(`ブランチ「${r.merging.name}」をマージ`) : ''}"><input id="br-author" type="text" size="12" placeholder="作成者" value="${E(r.author || '')}"><button id="br-commit" class="primary" ${(dirty || r.merging) && !confs.length ? '' : 'disabled'}>${r.merging ? 'マージを確定' : '版を保存'}</button></div>
     <h3>ブランチ</h3>
-    <table id="br-list"><tr><th>名前</th><th>先頭の版</th><th></th></tr>${names.map((n) => { const c = repoHead(r, n); return `<tr data-br="${E(n)}"><td>${n === r.current ? '● ' : ''}${E(n)}</td><td><code>${E(c.id)}</code> ${E(c.reason)} <span class="muted">(${short(c.at)})</span></td><td>${n === r.current ? '' : `<button data-bact="switch" data-name="${E(n)}">切り替える</button> ${r.merging ? '' : `<button data-bact="merge" data-name="${E(n)}">このブランチを取り込む (マージ)</button> `}`}${n === MAIN_BRANCH || n === r.current ? '' : `<button data-bact="delete" data-name="${E(n)}">削除</button>`}</td></tr>`; }).join('')}</table>
+    <table id="br-list"><tr><th>名前</th><th>先頭の版</th><th></th></tr>${names.map((n) => { const c = repoHead(r, n); return `<tr data-br="${E(n)}"><td>${n === r.current ? '● ' : ''}${E(n)}</td><td><code>${E(c.id)}</code> ${E(c.reason)} <span class="muted">(${short(c.at)})</span></td><td>${n === r.current ? '' : `<button data-bact="switch" data-name="${E(n)}">切り替える</button> ${r.merging ? '' : `<button data-bact="merge" data-name="${E(n)}">このブランチを取り込む (マージ)</button> `}<button data-bact="diffb" data-name="${E(n)}" title="今の入力欄の内容 → このブランチの先頭">差分</button> `}${n === MAIN_BRANCH || n === r.current ? '' : `<button data-bact="delete" data-name="${E(n)}">削除</button>`}</td></tr>`; }).join('')}</table>
     <div class="br-row"><label class="chk"><input id="br-discard" type="checkbox"> 未保存の変更を捨てて切り替える</label></div>
     <div class="br-row"><input id="br-new" type="text" size="20" placeholder="新しいブランチ名"><button id="br-create">今の版から作る</button></div>
+    <div id="br-diff"></div>
     <h3>履歴 (${E(r.current)})</h3>
-    <table id="br-log"><tr><th>版</th><th>日時</th><th>変更理由</th><th>作成者</th><th></th></tr>${repoLog(r).map((c) => `<tr><td><code>${E(c.id)}</code>${c.parents.length > 1 ? ' <span class="chip">マージ</span>' : ''}</td><td>${short(c.at)}</td><td>${E(c.reason)}</td><td>${E(c.author || '')}</td><td><button data-bact="from" data-id="${E(c.id)}">この版から新しいブランチ</button></td></tr>`).join('')}</table>`;
+    <table id="br-log"><tr><th>版</th><th>日時</th><th>変更理由</th><th>作成者</th><th></th></tr>${repoLog(r).map((c) => `<tr><td><code>${E(c.id)}</code>${c.parents.length > 1 ? ' <span class="chip">マージ</span>' : ''}</td><td>${short(c.at)}</td><td>${E(c.reason)}</td><td>${E(c.author || '')}</td><td><button data-bact="diff" data-id="${E(c.id)}" title="この版 → 今の入力欄の内容">この版との差分</button> <button data-bact="from" data-id="${E(c.id)}">この版から新しいブランチ</button></td></tr>`).join('')}</table>`;
   brLabel();
+}
+/* 版の比較 (4-3): どの項目が変わったか (YAML) と、形の差 (計算エンジンの A−B・B−A。 機械部品のみ) */
+let lastDiff = null;
+const modelOfSpec = (spec) => { let m = parseMech(spec); if (!m.features) m = featuresFromLegacy(m); return kernelModelOf(solidsOf(m)); };
+const fv = (v) => (v < 10 ? v.toFixed(3) : v.toFixed(1));
+async function brShowDiff(aText, bText, label) {
+  const box = $('br-diff');
+  box.innerHTML = `<h3>差分: ${E(label)}</h3><p class="muted" id="br-diff-wait">計算中…</p>`;
+  lastDiff = null;
+  let a, b;
+  try { a = jsyaml.load(aText); b = jsyaml.load(bText); } catch (err) { box.innerHTML = `<h3>差分: ${E(label)}</h3><p class="warn-text">YAML を読めないため、形の差は出せません (${E(String(err.message).split('\n')[0])})。 行の差: ${(() => { const d = lineDiffStat(aText, bText); return `+${d.added} / −${d.removed} 行`; })()}</p>`; return; }
+  const ch = specChanges(a, b), ls = lineDiffStat(aText, bText), kindJa = { added: '追加', removed: '削除', changed: '変更' };
+  let html = `<h3>差分: ${E(label)}</h3><p>行の差: <b>+${ls.added} / −${ls.removed}</b> 行</p>`;
+  html += `<table id="br-diff-items"><tr><th>項目</th><th>変更</th></tr>${ch.project.map((x) => `<tr><td>project.${E(x.key)}</td><td>${E(String(x.from === undefined ? '(なし)' : x.from))} → ${E(String(x.to === undefined ? '(なし)' : x.to))}</td></tr>`).join('')}${ch.features.map((x) => `<tr><td>${E(x.group === '本体' ? '' : x.group + ' / ')}${E(x.kind)} <code>${E(x.ref)}</code></td><td>${kindJa[x.change]}</td></tr>`).join('')}${!ch.project.length && !ch.features.length ? '<tr><td colspan="2" class="muted">項目の違いはありません</td></tr>' : ''}</table>`;
+  if (slot !== 'mechanical') { box.innerHTML = html + '<p class="muted">3D の差分は、機械部品だけです (建築は、項目と行の差を表示します)。</p>'; return; }
+  if (Kernel.state.phase !== 'ready') { box.innerHTML = html + `<p class="muted">計算エンジンが使えないため、形の差は出せません。</p>`; return; }
+  try {
+    const res = await Kernel.call('diffModels', { a: modelOfSpec(a), b: modelOfSpec(b) });
+    lastDiff = res;
+    const st = { same: '差なし', changed: '変更', added: '追加された部品', removed: '削除された部品' };
+    html += `<table id="br-diff-parts"><tr><th>部品</th><th>状態</th><th>体積 (mm³)</th><th>除去 (a−b)</th><th>追加 (b−a)</th><th>外形 (mm)</th><th>面の数</th></tr>${res.parts.map((x) => {
+      const sz = (i) => (i ? i.bbox[1].map((v, k) => v - i.bbox[0][k]).map(fv).join(' × ') : '—');
+      return `<tr data-part="${E(x.key)}"><td>${E(x.name)}</td><td>${st[x.status]}</td><td>${x.a ? fv(x.a.volume) : '—'} → ${x.b ? fv(x.b.volume) : '—'}</td><td>${x.removed ? fv(x.removed.volume) : '0'}</td><td>${x.added ? fv(x.added.volume) : '0'}</td><td>${sz(x.a)} → ${sz(x.b)}</td><td>${x.a ? x.a.faces : '—'} → ${x.b ? x.b.faces : '—'}</td></tr>`;
+    }).join('')}</table><p><button data-bact="diff3d" id="br-diff3d">3D で見る (灰=共通 / 赤=除去 / 緑=追加)</button> <span class="muted">1e-6 mm³ 未満の差は「差なし」とします。</span></p>`;
+  } catch (err) { html += `<p class="warn-text">形の差を計算できません: ${E(err.message || err)}</p>`; }
+  box.innerHTML = html;
+}
+function brShow3d() {
+  if (!lastDiff) return;
+  const mk = (m, color, tag, name) => { const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(m.vertices, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(m.normals, 3)); geo.setIndex(m.triangles); return { geo, color, name: `${tag}: ${name}`, csg: false }; };
+  const meshes = [];
+  lastDiff.parts.forEach((x) => { if (x.common && x.common.mesh) meshes.push(mk(x.common.mesh, 0x9fb0c3, '共通', x.name)); if (x.removed && x.removed.mesh) meshes.push(mk(x.removed.mesh, 0xef4444, '除去', x.name)); if (x.added && x.added.mesh) meshes.push(mk(x.added.mesh, 0x22c55e, '追加', x.name)); });
+  brDlg.close(); fitNext = true;
+  if (view3d(meshes, 'diff3d:' + Date.now())) statusEl.textContent = '3D 差分: 灰=共通 / 赤=除去 (もとにあって無くなった) / 緑=追加 — 入力欄を編集するか、工程のボタンを押すと通常の表示に戻ります';
 }
 function brLoad(text) { ed.value = text; texts[slot] = text; fitNext = true; step = 1; setError(''); run(); persist(); }
 brDlg.addEventListener('click', (e) => {
@@ -853,6 +888,12 @@ brDlg.addEventListener('click', (e) => {
       if (plan.kind === 'same') throw new Error(`「${t.dataset.name}」の内容は、すでにこのブランチに入っています`);
       if (plan.kind === 'ff') { r.branches[r.current] = plan.theirs; brLoad(plan.text); brErr(`早送り: 「${t.dataset.name}」の先頭の版に進めました`); }
       else { r.merging = { name: t.dataset.name, theirs: plan.theirs }; brLoad(plan.text); brErr(plan.conflicts ? `競合が ${plan.conflicts} 件あります。 解決してから確定してください` : '競合はありません。 入力欄の内容を確かめて、変更理由を書いて確定してください'); }
+    } else if (t.dataset.bact === 'diff' || t.dataset.bact === 'diffb') {
+      const cm = t.dataset.bact === 'diff' ? r.commits[t.dataset.id] : repoHead(r, t.dataset.name);
+      const fromYaml = t.dataset.bact === 'diff';
+      brShowDiff(fromYaml ? cm.text : ed.value, fromYaml ? ed.value : cm.text, fromYaml ? `版 ${cm.id} → 今の入力欄` : `今の入力欄 → ブランチ「${t.dataset.name}」の先頭`);
+      return;
+    } else if (t.dataset.bact === 'diff3d') { brShow3d(); return;
     } else if (t.dataset.bact === 'resolve') {
       brLoad(resolveConflict(ed.value, +t.dataset.i, t.dataset.how));
     } else if (t.dataset.bact === 'abort') {
@@ -879,7 +920,7 @@ brLabel();
 window.__cad = {
   get lastCopied() { return lastCopied; },
   kernel: Kernel,
-  get repos() { return store.repos; }, repoApi: { repoInit, repoCommit, repoCreateBranch, diff3Merge, mergeMarked, findConflicts, resolveConflict, repoMergePlan, repoMergeBase, repoCheckout, repoDeleteBranch, repoLog, repoHead, repoDirty, repoAncestors, repoValid, branchNameError },
+  get repos() { return store.repos; }, repoApi: { repoInit, repoCommit, repoCreateBranch, modelOfText: (t) => modelOfSpec(jsyaml.load(t)), specChanges, featureItems, lineDiffStat, diff3Merge, mergeMarked, findConflicts, resolveConflict, repoMergePlan, repoMergeBase, repoCheckout, repoDeleteBranch, repoLog, repoHead, repoDirty, repoAncestors, repoValid, branchNameError },
   run, goStep, kernelExport, interferenceFor, floatingParts,
   // 干渉の計算が終わるまで待つ (テスト用)
   settled: async () => { for (let i = 0; i < 2000 && wf && ((wf.interference && wf.interference.state === 'pending') || (wf.drawings && wf.drawings.some((x) => x.d.state === 'pending'))); i++) await new Promise((r) => setTimeout(r, 30)); }, kernelModelOf, get cur() { return cur; }, get wf() { return wf; }, store, toDXF, toDXFText, dxfUnencodable, dxfSjisText, DXF_FORMATS, toSTL, makeZip, sheetSVG,

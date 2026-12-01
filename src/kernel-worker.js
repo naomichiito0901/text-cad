@@ -627,6 +627,27 @@ const ops = {
   },
   // 立体の記述から、部品ごとに融合した STEP / STL と、部品ごとの体積・表面積・面の数・有効性を返す。
   // format: STEP の形式 (AP242 | AP214)。 融合の前の体積 (volumeBefore) も返す
+  // 3D 差分 (ブランチの比較): 2 つの版の立体 (a: もと / b: 新しい方) を部品ごとに比べる。
+  // 除去 = a − b (あったのに無くなった部分)、追加 = b − a、共通 = a ∩ b。 体積が tol (mm³) 未満の差は「差なし」。 部品は、配置の id (単品は 'single') で対応づける
+  async diffModels({ a, b, tol = 1e-6, mesh = true }) {
+    const build = (model) => { const fused = fuseParts(model, model.map(makeSolid)); const out = new Map(); fused.forEach((p) => out.set(p.key === null ? 'single' : String(p.key), p)); return out; };
+    const A = build(a), B = build(b), keys = [...new Set([...A.keys(), ...B.keys()])];
+    const meshOf = (shape) => { const m = shape.mesh({ tolerance: 0.05, angularTolerance: 0.15 }); return { vertices: Array.from(m.vertices), normals: Array.from(m.normals), triangles: Array.from(m.triangles) }; };
+    const piece = (shape) => { const volume = R.measureVolume(shape); return volume > tol ? { volume, mesh: mesh ? meshOf(shape) : null } : null; };
+    const parts = keys.map((key) => {
+      const pa = A.get(key), pb = B.get(key);
+      const info = (p) => (p ? { name: p.name, volume: R.measureVolume(p.shape), area: R.measureArea(p.shape), faces: p.shape.faces.length, solids: p.shape.solids.length, bbox: boundsOf(p.shape).map((v) => v.slice()) } : null);
+      const ia = info(pa), ib = info(pb);
+      if (!pa || !pb) {
+        const only = pa || pb;
+        return { key, name: (pa || pb).name, status: pa ? 'removed' : 'added', a: ia, b: ib, removed: pa ? piece(only.shape) : null, added: pb ? piece(only.shape) : null, common: null };
+      }
+      const removed = piece(pa.shape.cut(pb.shape)), added = piece(pb.shape.cut(pa.shape));
+      const common = piece(pa.shape.intersect(pb.shape));
+      return { key, name: pb.name, status: removed || added ? 'changed' : 'same', a: ia, b: ib, removed, added, common };
+    });
+    return { parts };
+  },
   async buildModel({ model, format = 'AP242', test }) {
     const shapes = model.map(makeSolid);
     const before = shapes.map((s) => R.measureVolume(s));
