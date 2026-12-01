@@ -641,7 +641,7 @@ function buildScene(spec) {
  * R12 では \U+XXXX を使わない (FreeCAD は \U+ を文字に戻さないため)。 Shift_JIS (cp932) に無い文字は、下の置き換え表で近い字に直し、それでも書けない文字は ? にして、検図 W25 で知らせる */
 const DXF_FORMATS = ['R2010', 'R12'];
 // cp932 に無いが、Unicode と cp932 の対応表の違いで、見た目が同じ字がある文字 (JIS と Microsoft の違い)
-const DXF_SUBST = { '—': '―', '〜': '～', '‖': '∥', '−': '－', '¢': '￠', '£': '￡', '¬': '￢' };
+const DXF_SUBST = { '—': '－', '〜': '～', '‖': '∥', '−': '－', '¢': '￠', '£': '￡', '¬': '￢' };
 let sjisMap = null; // 文字 → [先頭バイト, 次のバイト?]。 ブラウザの TextDecoder('shift_jis') (= cp932) の逆引きを、最初に使うとき作る
 function sjisTable() {
   if (sjisMap) return sjisMap;

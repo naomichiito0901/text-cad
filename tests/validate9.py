@@ -87,7 +87,7 @@ for cid, e in E.items():
 print()
 print(f"{'DXF':40} {'形式':6} {'用紙':>12} {'図形':>5} {'文字':>5} {'audit':>6} {'文字の往復':>10}")
 # R12 (Shift_JIS) に書けない字を、近い字に直す表 (src/core.js の DXF_SUBST と同じ内容を、ここで別に書いておく。 一致しなければ失敗する)
-SUBST = {'\u2014': '\u2015', '\u301c': '\uff5e', '\u2016': '\u2225', '\u2212': '\uff0d', '\u00a2': '\uffe0', '\u00a3': '\uffe1', '\u00ac': '\uffe2'}
+SUBST = {'\u2014': '\uff0d', '\u301c': '\uff5e', '\u2016': '\u2225', '\u2212': '\uff0d', '\u00a2': '\uffe0', '\u00a3': '\uffe1', '\u00ac': '\uffe2'}
 def sjis_ok(t):
     try:
         t.encode('cp932'); return True
