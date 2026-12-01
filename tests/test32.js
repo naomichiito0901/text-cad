@@ -76,7 +76,7 @@ const path = require('path');
   /* ---- 4. 履歴の版から新しいブランチ ---- */
   await p.fill('#br-new', 'from-old');
   const rowsNow = await p.$$('#br-log tr:not(:first-child)');
-  await rowsNow[rowsNow.length - 1].$eval('button', (x) => x.click());
+  await rowsNow[rowsNow.length - 1].$eval('[data-bact="from"]', (x) => x.click());
   check('最初の版から作ったブランチは、最初の内容になる', (await p.textContent('#br-cur')) === 'from-old' && (await p.inputValue('#editor')) === initial);
   await p.click('[data-bact="switch"][data-name="main"]');
 
