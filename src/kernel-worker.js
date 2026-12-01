@@ -86,9 +86,9 @@ function partGroups(model) {
   return [...groups.values()].map((g) => {
     const names = g.idx.map((i) => model[i].name);
     // 部品の名前: メインスレッドが付けた表示名 (YAML の部品名・title)。 無ければ、組立は配置の id、単品は立体の名前をつなぐ
-    const label = model[g.idx[0]].part;
+    const label = model[g.idx[0]].part, stepName = model[g.idx[0]].stepName;
     const name = label || (g.inst !== undefined ? String(g.inst) : names.length <= 3 ? names.join('+') : `${names[0]} 他${names.length - 1}`);
-    return { name, key: g.inst !== undefined ? g.inst : null, idx: g.idx, members: names };
+    return { name, stepName: stepName || name, key: g.inst !== undefined ? g.inst : null, idx: g.idx, members: names };
   });
 }
 // test: テスト用の指定 ({ failFuse: true } で融合を失敗させ、失敗の理由の表示を確かめる)
@@ -101,7 +101,7 @@ function fuseParts(model, shapes, test) {
     } catch (e) {
       throw new Error(`部品「${g.name}」の立体を融合できませんでした (${(e && e.message) || e})`);
     }
-    return { name: g.name, key: g.key, members: g.members, idx: g.idx, shape, solids: shape.solids.length };
+    return { name: g.name, stepName: g.stepName, key: g.key, members: g.members, idx: g.idx, shape, solids: shape.solids.length };
   });
 }
 
@@ -115,7 +115,7 @@ async function exportStepAs(shapes, format) {
   // 差し替えた関数の中で、元の関数を一時的に戻して呼ぶ (embind の関数は、自分自身に紐づく情報を使うため)
   const patched = function (k, v) { IS.SetIVal = orig; try { return orig.call(IS, k, k === 'write.step.schema' ? want : v); } finally { IS.SetIVal = patched; } };
   IS.SetIVal = patched;
-  try { return await R.exportSTEP(shapes.map(({ shape, name }) => ({ shape, name }))).text(); } finally { IS.SetIVal = orig; }
+  try { return await R.exportSTEP(shapes.map(({ shape, name, stepName }) => ({ shape, name: stepName || name }))).text(); } finally { IS.SetIVal = orig; }
 }
 
 function isValid(shape) {

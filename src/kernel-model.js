@@ -1,6 +1,6 @@
 // 立体 (solidsOf の結果。 features の部品) を計算エンジンへ渡す記述に変換し、STEP / STL を作る (メインスレッド側)。
 function kernelModelOf(solids) {
-  return solids.map((s) => ({ kind: 'feat', name: s.name, inst: s.inst, part: s.partLabel, features: s.features, placement: s.placement }));
+  return solids.map((s) => ({ kind: 'feat', name: s.name, inst: s.inst, part: s.partLabel, stepName: s.stepName, features: s.features, placement: s.placement }));
 }
 
 // STEP のヘッダ (FILE_NAME) を、案件の情報に置き換える。 本体 (形状) には触れない

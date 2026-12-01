@@ -254,6 +254,15 @@ const mkExports = (base, project, rules, drawing, extra, bom, scale3d) => [
   { id: 'report', label: '検図レポート', name: `${base}_inspection-report.md`, mime: 'text/markdown', data: () => checkReport({ project, rules, drawing, bom, noProj: scale3d }, store.approval, store.history) },
   { id: 'yaml', label: '案件 YAML', name: `${base}_project.yaml`, mime: 'text/yaml', data: () => ed.value },
 ];
+// STEP の部品名: 「ASCII の識別名 + 日本語名」(例: A1_plate ベースプレート (A1))。 FreeCAD などは \X2\ の日本語を戻さないため、識別名だけは ASCII で読めるようにする。
+// 識別名は「配置の id_部品の定義 id」(ASCII でない部分は捨てる。 何も残らなければ part)。 表示名がすべて ASCII なら、そのまま使う
+function stepPartName(defKey, inst, title, label) {
+  if (!label) return undefined;
+  if (/^[\x20-\x7e]*$/.test(label)) return label;
+  const a = (v) => String(v === null || v === undefined ? '' : v).replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  const id = [a(inst), a(defKey)].filter(Boolean).join('_') || 'part';
+  return `${id} ${label}`;
+}
 function buildMechWF(spec, scene) {
   let mech = parseMech(spec), legacy = null;
   // parts: の入力も、features に展開した形を計算エンジンが作る (図面の寸法は、今の parts: の記述をそのまま使う)
@@ -269,6 +278,7 @@ function buildMechWF(spec, scene) {
   solids.forEach((o) => {
     const ins = asm && asm.insts.find((i) => i.id === o.inst), def = ins && asm.defs.find((d) => d.key === ins.part);
     o.partLabel = def ? `${def.title} (${o.inst})` : project.title || undefined;
+    o.stepName = stepPartName(def ? def.key : null, o.inst, def ? def.title : project.title, o.partLabel);
   });
   // 干渉は計算エンジンで調べる (非同期)。 求まるまでは state: 'pending' で、求まったら再描画する
   const ikey = interferenceKey(solids);

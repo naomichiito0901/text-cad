@@ -507,20 +507,30 @@ function toIFC(a, an, proj, fileName) {
     return add(`IFCPRODUCTDEFINITIONSHAPE($,$,(#${rep}))`);
   };
   const contained = [];
+  // 壁の名前: 外周は「外壁 南／東／北／西」(同じ向きが複数なら番号を付ける)、内側は「間仕切り n」
+  const ext = centerlineExtent(a), SIDE = { S: '南', E: '東', N: '北', W: '西' }, sideCount = {}, sideSeen = {};
+  const sides = a.walls.map((w) => sideOfWall(w, ext));
+  sides.forEach((sd) => { if (sd) sideCount[sd] = (sideCount[sd] || 0) + 1; });
+  let inner = 0;
+  const optStr = (v) => (v === undefined || v === null || v === '' ? '$' : q(v));
   a.walls.forEach((w, i) => {
     const pl = place(stPl, pt3(w.a[0], w.a[1], 0), Z, dir3(w.d[0], w.d[1], 0));
-    const wall = add(`IFCWALL(${g(`wall${i}`)},$,${q(`壁${i + 1}`)},$,$,#${pl},#${body(rect(w.L / 2, 0, w.L + w.t, w.t), 0, a.H)},$,.STANDARD.)`);
+    const sd = sides[i];
+    let wname, wtype;
+    if (sd) { sideSeen[sd] = (sideSeen[sd] || 0) + 1; wname = `外壁 ${SIDE[sd]}${sideCount[sd] > 1 ? ' ' + sideSeen[sd] : ''}`; wtype = '外壁'; } else { inner += 1; wname = `間仕切り ${inner}`; wtype = '間仕切り壁'; }
+    const wall = add(`IFCWALL(${g(`wall${i}`)},$,${q(wname)},${q(`${wtype} 長さ ${Math.round(w.L)} mm、厚さ ${Math.round(w.t)} mm`)},${q(wtype)},#${pl},#${body(rect(w.L / 2, 0, w.L + w.t, w.t), 0, a.H)},${q(`WALL-${i + 1}`)},.STANDARD.)`);
     contained.push(wall);
     w.open.forEach((op) => {
       const z0 = op.kind === 'door' ? 0 : op.sill, h = op.height;
       const opl = place(pl, pt3(op.u0, 0, z0), Z, X);
-      const opening = add(`IFCOPENINGELEMENT(${g(`op-${op.key}`)},$,${q(`開口 ${op.key}`)},$,$,#${opl},#${body(rect(op.width / 2, 0, op.width, w.t), 0, h)},$,.OPENING.)`);
+      const opening = add(`IFCOPENINGELEMENT(${g(`op-${op.key}`)},$,${q(`開口 ${op.key}`)},${q(`${wname} の開口 (幅 ${Math.round(op.width)} × 高さ ${Math.round(h)} mm)`)},${q('開口')},#${opl},#${body(rect(op.width / 2, 0, op.width, w.t), 0, h)},${q(`OPENING-${op.key}`)},.OPENING.)`);
       rel('IFCRELVOIDSELEMENT', `void-${op.key}`, `#${wall},#${opening}`);
       const fpl = place(pl, pt3(op.u0, 0, z0), Z, X);
       const shape = body(rect(op.width / 2, 0, op.width, 40), 0, h);
+      const ename = op.mark || op.key, edesc = `${op.kind === 'door' ? '扉' : '窓'} 幅 ${Math.round(op.width)} × 高さ ${Math.round(h)} mm (${wname})`, etype = op.kind === 'door' ? '扉' : '窓';
       const el = op.kind === 'door'
-        ? add(`IFCDOOR(${g(`door-${op.key}`)},$,${q(op.mark || op.key)},$,$,#${fpl},#${shape},$,${f(h)},${f(op.width)},.DOOR.,.${op.swing === 'left' ? 'SINGLE_SWING_LEFT' : 'SINGLE_SWING_RIGHT'}.,$)`)
-        : add(`IFCWINDOW(${g(`win-${op.key}`)},$,${q(op.mark || op.key)},$,$,#${fpl},#${shape},$,${f(h)},${f(op.width)},.WINDOW.,.SINGLE_PANEL.,$)`);
+        ? add(`IFCDOOR(${g(`door-${op.key}`)},$,${q(ename)},${q(edesc)},${q(etype)},#${fpl},#${shape},${q(ename)},${f(h)},${f(op.width)},.DOOR.,.${op.swing === 'left' ? 'SINGLE_SWING_LEFT' : 'SINGLE_SWING_RIGHT'}.,$)`)
+        : add(`IFCWINDOW(${g(`win-${op.key}`)},$,${q(ename)},${q(edesc)},${q(etype)},#${fpl},#${shape},${q(ename)},${f(h)},${f(op.width)},.WINDOW.,.SINGLE_PANEL.,$)`);
       rel('IFCRELFILLSELEMENT', `fill-${op.key}`, `#${opening},#${el}`);
       contained.push(el);
     });
@@ -529,7 +539,7 @@ function toIFC(a, an, proj, fileName) {
     const ce = centerlineExtent(a), maxT = Math.max(...a.walls.map((w) => w.t));
     const x0 = ce.x0 - maxT / 2, y0 = ce.y0 - maxT / 2, wv = ce.x1 - ce.x0 + maxT, hv = ce.y1 - ce.y0 + maxT;
     const pl = place(stPl, pt3(x0, y0, -100), Z, X);
-    contained.push(add(`IFCSLAB(${g('slab')},$,${q('床')},$,$,#${pl},#${body(rect(wv / 2, hv / 2, wv, hv), 0, 100)},$,.FLOOR.)`));
+    contained.push(add(`IFCSLAB(${g('slab')},$,${q('床')},${q('床スラブ 厚さ 100 mm')},${q('床')},#${pl},#${body(rect(wv / 2, hv / 2, wv, hv), 0, 100)},${q('SLAB-1')},.FLOOR.)`));
   }
   rel('IFCRELCONTAINEDINSPATIALSTRUCTURE', 'contain', `(${contained.map((i) => '#' + i).join(',')}),#${storey}`);
   const spaces = [];
@@ -540,7 +550,7 @@ function toIFC(a, an, proj, fileName) {
       const wv = r.rect.x1 - r.rect.x0, hv = r.rect.y1 - r.rect.y0;
       shape = `#${body(rect(wv / 2, hv / 2, wv, hv), 0, a.H)}`;
     } else pl = place(stPl, pt3(0, 0, 0), Z, X);
-    const sp = add(`IFCSPACE(${g(`space${i}`)},$,${q(`R${i + 1}`)},$,$,#${pl},${shape},${q(r.name)},.ELEMENT.,.INTERNAL.,$)`);
+    const sp = add(`IFCSPACE(${g(`space${i}`)},$,${q(`R${i + 1}`)},${q(`${r.name} 床面積 ${Math.round(r.area * 100) / 100} ㎡`)},${q('室')},#${pl},${shape},${q(r.name)},.ELEMENT.,.INTERNAL.,$)`);
     const qa = add(`IFCQUANTITYAREA('NetFloorArea',$,$,${f(r.area)},$)`);
     const eq = add(`IFCELEMENTQUANTITY(${g(`qto${i}`)},$,'Qto_SpaceBaseQuantities',$,$,(#${qa}))`);
     rel('IFCRELDEFINESBYPROPERTIES', `dp${i}`, `(#${sp}),#${eq}`);
