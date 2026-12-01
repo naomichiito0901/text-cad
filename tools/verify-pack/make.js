@@ -10,8 +10,10 @@ const { procedure } = require('./procedure');
 async function build(outDir, indexHtml) {
   const expected = JSON.parse(fs.readFileSync(path.join(__dirname, 'expected.json'), 'utf8'));
   const browser = await chromium.launch();
+  try {
   const page = await (await browser.newContext({ viewport: { width: 1300, height: 800 } })).newPage();
-  page.on('pageerror', (e) => { throw e; });
+  const pageErrors = [];
+  page.on('pageerror', (e) => pageErrors.push(String(e.message || e)));
   await page.goto('file://' + path.resolve(indexHtml));
   await page.waitForFunction(() => window.__cad && window.__cad.kernel.state.phase === 'ready', null, { timeout: 180000 });
   fs.mkdirSync(outDir, { recursive: true });
@@ -54,11 +56,12 @@ async function build(outDir, indexHtml) {
     measured[c.id] = res.info;
     console.log(`ok ${c.id}: ${res.files.map((f) => f.name).join(' ')}`);
   }
-  await browser.close();
+  if (pageErrors.length) throw new Error('ページのエラー: ' + pageErrors.join(' / '));
   fs.writeFileSync(path.join(outDir, 'expected.json'), JSON.stringify(expected, null, 2));
   fs.writeFileSync(path.join(outDir, 'measured-by-app.json'), JSON.stringify(measured, null, 2));
   fs.writeFileSync(path.join(outDir, '手順書.md'), procedure(expected, measured));
   return measured;
+  } finally { await browser.close(); } // 失敗しても、ブラウザを閉じて終わる (閉じないと、node が終わらず CI が止まったままになる)
 }
 if (require.main === module) {
   const out = process.argv[2];

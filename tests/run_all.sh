@@ -19,7 +19,7 @@ done
 if [ "$BROWSER" = chromium ] || [ -n "$VALIDATE" ]; then
   # 実 CAD での確認用パック (tools/verify-pack): アプリで作り、validate9.py が別の道具で読み直す
   rm -rf "$CAD_OUT/verify-pack"
-  if node ../tools/verify-pack/make.js "$CAD_OUT/verify-pack" ../dist-offline/index.html > "$CAD_OUT/verify-pack.log" 2>&1; then echo "ok   verify-pack (作成)"; else echo "FAIL verify-pack (作成)"; tail -15 "$CAD_OUT/verify-pack.log"; fail=1; fi
+  if timeout 900 node ../tools/verify-pack/make.js "$CAD_OUT/verify-pack" ../dist-offline/index.html > "$CAD_OUT/verify-pack.log" 2>&1; then echo "ok   verify-pack (作成)"; else echo "FAIL verify-pack (作成)"; tail -15 "$CAD_OUT/verify-pack.log"; fail=1; fi
   for v in validate1 validate2 validate3 validate4 validate5 validate6 validate7 validate8 validate9; do
     out=$($PY -I $v.py 2>&1 | tail -1)
     if [ "$out" = "ALL OK: True" ]; then echo "ok   $v"; else echo "FAIL $v: $out"; fail=1; fi
