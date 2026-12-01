@@ -25,7 +25,7 @@ const cases = {
 const samples = { sample: null, asm: '#load-asm', feat: '#load-feat', holes: '#load-holes' };
 
 // 干渉チェックのケース (test20.js)。 theory は、手計算できる重なりの体積 (なければ干渉なし = 0)
-const proj = 'project: {title: 検証, drawing_no: T-1, designer: a, drafter: b, date: 2026-11-25, standard: JIS B 0001, general_tolerance: x, finish: Ra 6.3, due: 2030-12-01, rev: A}\n';
+const proj = 'project: {title: 検証, drawing_no: T-1, designer: a, drafter: b, date: 2026-11-25, standard: JIS B 0001, general_tolerance: x, finish: Ra 6.3, due: 2026-12-01, rev: A}\n';
 const boltAsm = (headD) => `mode: 3d\ndomain: mechanical\n${proj}components:\n  plate:\n    title: プレート\n    material: SS400\n    parts:\n      - box: {name: body, size: [40, 40, 12]}\n      - hole: {target: body, diameter: 6.6, at: [20, 20], cbore_d: 11, cbore_depth: 6.5}\n  bolt:\n    title: ボルト\n    material: S45C\n    parts:\n      - cylinder: {name: head, diameter: ${headD}, height: 6, at: [0, 0, 5.5], chamfer: 0.5}\n      - cylinder: {name: shank, diameter: 6.4, height: 20, at: [0, 0, -14.5]}\nassembly:\n  - {id: P1, part: plate}\n  - {id: B1, part: bolt, at: [20, 20, 0]}\n`;
 const pinHole = (pinD) => head + `  - box: {name: a, size: [40, 40, 10]}\n  - hole: {target: a, diameter: 8, at: [20, 20]}\n  - cylinder: {name: c, diameter: ${pinD}, height: 20, at: [20, 20, 0]}\n`;
 // ボルト頭 (φD・高さ 6・上端 C0.5) が、座ぐり φ11 (z 5.5〜12) に入る体積 = 半径が 5.5 を超える部分

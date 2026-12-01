@@ -1,6 +1,6 @@
 const { launch } = require('./browser');
 const S = require('path').join(process.env.CAD_OUT || '/tmp/cad-out', '/'); require('fs').mkdirSync(S, { recursive: true });
-const head = 'mode: 2d\ndomain: architecture\nproject: {title: 検証, drawing_no: T-1, designer: a, drafter: b, date: 2026-11-25, standard: JIS A 0150, due: 2030-12-01}\n';
+const head = 'mode: 2d\ndomain: architecture\nproject: {title: 検証, drawing_no: T-1, designer: a, drafter: b, date: 2026-11-25, standard: JIS A 0150, due: 2026-12-01}\n';
 const cases = {
   overlap: head + 'walls:\n  - [[0,0],[4000,0],[4000,3000],[0,3000],[0,0]]\n  - {from: [2000, 0], to: [6000, 0]}\nrooms: [{name: 洋室, at: [1000, 1000]}]\n',
   leak: head + 'walls:\n  - [[0,0],[4000,0],[4000,3000],[0,3000]]\nrooms: [{name: 洋室, at: [1000, 1000]}]\n',

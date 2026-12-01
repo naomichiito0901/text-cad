@@ -32,10 +32,15 @@ function patchPage(page, helpers) {
   return page;
 }
 
+// テスト中の「今日」を固定する。 実行した日付に左右されないようにするため (納期・改訂履歴の日付・凍結データの比較)。
+// 固定する日付は、テストの YAML や凍結データに書いてある日付のどれとも違う日にする (凍結データの <TODAY> の置き換えと混ざらないように)
+const FIXED_NOW = process.env.FIXED_NOW || '2026-11-26T12:00:00Z';
+async function freezeDate(context) { await context.clock.setFixedTime(new Date(FIXED_NOW)); return context; }
+
 function patchBrowser(b, helpers, noWebgl) {
   const newContext = b.newContext.bind(b);
   b.newContext = async (...a) => {
-    const c = await newContext(...a);
+    const c = await freezeDate(await newContext(...a));
     // noWebgl: WebGL を使えない環境を、どのブラウザでも再現する (getContext('webgl') が null を返す)。
     if (noWebgl) {
       await c.addInitScript(() => {
@@ -48,10 +53,11 @@ function patchBrowser(b, helpers, noWebgl) {
     return c;
   };
   const newPage = b.newPage.bind(b);
-  b.newPage = async (...a) => patchPage(await newPage(...a), helpers);
+  b.newPage = async (...a) => { const p = await newPage(...a); await freezeDate(p.context()); return patchPage(p, helpers); };
   return b;
 }
 
 exports.name = name;
+exports.FIXED_NOW = FIXED_NOW;
 // NO_WEBGL=1 で、全テストを WebGL の無い環境で実行する (GPU の無い CI の Firefox と同じ状況の再現)
 exports.launch = async ({ waitKernel = true, noWebgl = false } = {}) => patchBrowser(await pw[name].launch(opts), waitKernel, noWebgl || !!process.env.NO_WEBGL);
