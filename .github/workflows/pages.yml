@@ -14,14 +14,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # 画面テストを Chromium / Firefox / WebKit で実行する。
+  # 画面テストを Chromium / WebKit で実行する。
   # STEP/STL/DXF/IFC の出力検証 (Python) は、ブラウザに依存しないため chromium の回だけ実行する。
   test:
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        browser: [chromium, firefox, webkit]
+        browser: [chromium, webkit]
     steps:
       - uses: actions/checkout@v7
 

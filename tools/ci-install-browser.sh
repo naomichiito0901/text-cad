@@ -1,5 +1,5 @@
 #!/bin/bash
-# CI で、Playwright のブラウザと依存パッケージを入れる。 使い方: tools/ci-install-browser.sh <chromium|firefox|webkit>
+# CI で、Playwright のブラウザと依存パッケージを入れる。 使い方: tools/ci-install-browser.sh <chromium|webkit>
 #
 # GitHub のランナーには Microsoft の apt ソース (Edge・Azure CLI など) が入っていて、packages.microsoft.com が
 # 一時的に 403 を返すことがある。 すると、Playwright の依存パッケージの導入 (apt-get update) が止まり、

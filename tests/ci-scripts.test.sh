@@ -29,7 +29,7 @@ check "  Microsoft の apt ソースを除く" "$([ -e "$T/apt/microsoft-prod.li
 check "  それ以外の apt ソースは残す" "$([ -e "$T/apt/ubuntu.list" ] && echo 残る || echo 除外)" "残る"
 
 reset
-PATH="$T/bin:$PATH" APT_SOURCES_DIR="$T/apt" RETRY_WAIT=0 FAIL_UNTIL=99 bash tools/ci-install-browser.sh firefox > "$T/out2" 2>&1
+PATH="$T/bin:$PATH" APT_SOURCES_DIR="$T/apt" RETRY_WAIT=0 FAIL_UNTIL=99 bash tools/ci-install-browser.sh chromium > "$T/out2" 2>&1
 check "3 回とも失敗したら、失敗で終わる (終了コード 0 でない)" "$([ $? -ne 0 ] && echo 失敗 || echo 成功)" "失敗"
 check "  試行回数 (3 回で止まる)" "$(cat "$T/count")" "3"
 
