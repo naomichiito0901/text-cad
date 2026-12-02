@@ -1,7 +1,7 @@
 #!/bin/bash
 # 全回帰テストを順に実行する。 使い方: bash tests/run_all.sh
 #   CAD_OUT : 出力先 (既定 /tmp/cad-out)
-#   BROWSER : chromium | firefox | webkit (既定 chromium)。Python の出力検証は chromium のときだけ実行
+#   BROWSER : chromium | webkit (既定 chromium)。Python の出力検証は chromium のときだけ実行
 #             (STEP/STL/IFC/DXF の生成はブラウザに依存しない JS のため)。 VALIDATE=1 で強制実行
 #   PYTHON  : Python の実行ファイル (未指定なら .venv/bin/python、無ければ python3)
 # 前提: npm ci と python3 build.py 済み (画面テストは dist-offline/ のオフライン版を開く)。 Python 検証には tests/requirements.txt のパッケージが必要

@@ -172,7 +172,7 @@ features の 3 番目 (chamfer): edges で選ばれた辺が 4 本です (expect
 
 ## 公開 (GitHub Pages)
 
-`main` への push で、GitHub Actions (`.github/workflows/pages.yml`) が「ビルド → 全テスト(Chromium・Firefox・WebKit)→ Pages へ公開」を自動で実行します。テストが 1 つでも失敗すると公開されません。
+`main` への push で、GitHub Actions (`.github/workflows/pages.yml`) が「ビルド → 全テスト(Chromium・WebKit)→ Pages へ公開」を自動で実行します。テストが 1 つでも失敗すると公開されません。
 初回のみ、リポジトリの Settings → Pages → Source を「GitHub Actions」にしてください。
 
 依存の取得(`npm ci`・`pip install`・Playwright のブラウザ)は、配布元の一時的な障害(apt の 403 など)で止まらないよう、最大 3 回まで再試行します(`tools/retry.sh`)。ブラウザの導入では、テストに不要な Microsoft の apt ソース(packages.microsoft.com)も除きます(`tools/ci-install-browser.sh`)。**テストの実行は再試行しません**。テストが本当に失敗したときは、そのまま失敗にして、公開しません。
@@ -187,7 +187,7 @@ features の 3 番目 (chamfer): edges で選ばれた辺が 4 本です (expect
 
 **日付の固定:** テストの間は、ブラウザの「今日」を `2026-11-26` (UTC 正午) に固定しています (`tests/browser.js` の `FIXED_NOW`。 環境変数 `FIXED_NOW=2027-03-09T12:00:00Z` で別の日にできます)。 実行した日付に結果が左右されないためです。 固定する日は、テストの YAML や凍結データに書いてある日付 (案件の `date: 2026-11-25`、納期 `2026-12-01` など) と違う日にしてください (凍結データの `<TODAY>` の置き換えと混ざるため)。
 
-画面操作テスト (Playwright / Chromium・Firefox・WebKit) と、出力ファイルを OpenCASCADE・ezdxf・ifcopenshell で読み直す検証から成ります。
+画面操作テスト (Playwright / Chromium・WebKit) と、出力ファイルを OpenCASCADE・ezdxf・ifcopenshell で読み直す検証から成ります。
 **正解データのファイルは保存しません。** 検証は、理論式との比較(体積など)と、読み込みの成否で行います。
 
 ### 前提
@@ -203,21 +203,23 @@ brew install node python@3.12
 python3.12 -m venv .venv
 .venv/bin/pip install -r tests/requirements.txt
 npm ci
-npx playwright install chromium firefox webkit   # ブラウザ本体を取得 (初回のみ)
+npx playwright install chromium webkit   # ブラウザ本体を取得 (初回のみ)
 python3 build.py
 bash tests/run_all.sh
 ```
 
 ### ブラウザの切り替え
 
-画面テストは、環境変数 `BROWSER=chromium|firefox|webkit`(既定 chromium)で切り替えます。
+画面テストは、環境変数 `BROWSER=chromium|webkit`(既定 chromium)で切り替えます。
 STEP/STL/IFC/DXF の出力検証(`validate1〜4.py`)は、ブラウザに依存しないため chromium のときだけ実行します(`VALIDATE=1` で他のブラウザでも実行)。
-GitHub Actions では、3 つのブラウザで画面テストを実行します。
+GitHub Actions では、Chromium と WebKit の 2 つで画面テストを実行します。
 
-**WebGL:** GitHub Actions の Firefox は GPU が無く、WebGL を使えません。アプリは WebGL が使えるかを先に確かめ、使えない環境では 3D 表示の代わりに案内を出します(コンソールにエラーは出しません)。画面テストは WebGL のエラーを**無視しません**(3 つのブラウザとも)。3D 表示そのものは Chromium(ソフトウェア描画)と WebKit で検証し、WebGL が使えない環境での動作は、`getContext('webgl')` を無効にして再現する `test21.js` で 3 つのブラウザとも確認します。全テストを WebGL の無い環境で実行するには `NO_WEBGL=1` を付けます。
+**動作確認の対象:** Chrome・Edge(Chromium)、Safari(WebKit)。Firefox は動作確認の対象外です。
+
+**WebGL:** GPU の無い環境では、WebGL を使えないことがあります。アプリは WebGL が使えるかを先に確かめ、使えない環境では 3D 表示の代わりに案内を出します(コンソールにエラーは出しません)。画面テストは WebGL のエラーを**無視しません**(2 つのブラウザとも)。3D 表示そのものは Chromium(ソフトウェア描画)と WebKit で検証し、WebGL が使えない環境での動作は、`getContext('webgl')` を無効にして再現する `test21.js` で 2 つのブラウザとも確認します。全テストを WebGL の無い環境で実行するには `NO_WEBGL=1` を付けます。
 
 ```bash
-BROWSER=firefox bash tests/run_all.sh
+BROWSER=webkit bash tests/run_all.sh
 ```
 
 ### 再実行手順

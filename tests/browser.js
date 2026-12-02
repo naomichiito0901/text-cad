@@ -1,13 +1,12 @@
-// 画面テストのブラウザ起動。 環境変数 BROWSER=chromium|firefox|webkit で切り替える (既定 chromium)
+// 画面テストのブラウザ起動。 環境変数 BROWSER=chromium|webkit で切り替える (既定 chromium)
 const pw = require('playwright');
 
 const name = process.env.BROWSER || 'chromium';
-if (!pw[name]) throw new Error(`BROWSER=${name} は未対応です (chromium / firefox / webkit)`);
+if (!pw[name]) throw new Error(`BROWSER=${name} は未対応です (chromium / webkit)`);
 
 // Chromium は GPU の無い環境でも WebGL が動くようソフトウェア描画にする
 const opts = {
   chromium: { args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] },
-  firefox: {},
   webkit: {},
 }[name];
 
@@ -59,5 +58,5 @@ function patchBrowser(b, helpers, noWebgl) {
 
 exports.name = name;
 exports.FIXED_NOW = FIXED_NOW;
-// NO_WEBGL=1 で、全テストを WebGL の無い環境で実行する (GPU の無い CI の Firefox と同じ状況の再現)
+// NO_WEBGL=1 で、全テストを WebGL の無い環境で実行する (GPU の無い環境の再現)
 exports.launch = async ({ waitKernel = true, noWebgl = false } = {}) => patchBrowser(await pw[name].launch(opts), waitKernel, noWebgl || !!process.env.NO_WEBGL);
