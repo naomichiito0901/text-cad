@@ -116,6 +116,11 @@ tr.row-error td { background: #fff7f7; } tr.row-warn td { background: #fffbeb; }
 .notice h3 { margin: 0 0 8px; }
 .notice ul { margin: 8px 0; padding-left: 20px; }
 dialog#about { width: min(720px, 92vw); max-height: 80vh; border: 1px solid #b8c0cc; border-radius: 8px; padding: 16px; }
+dialog#names { width: min(900px, 95vw); max-height: 88vh; overflow: auto; border: 1px solid #b8c0cc; border-radius: 8px; padding: 16px; }
+dialog#names table { border-collapse: collapse; width: 100%; margin: 4px 0 12px; }
+dialog#names td, dialog#names th { border-bottom: 1px solid #e2e8f0; padding: 3px 6px; text-align: left; font-size: 13px; vertical-align: top; }
+dialog#names h4 { margin: 14px 0 4px; }
+dialog#names code { font-size: 12px; }
 dialog#branches { width: min(820px, 94vw); max-height: 86vh; overflow: auto; border: 1px solid #b8c0cc; border-radius: 8px; padding: 16px; }
 dialog#branches table { border-collapse: collapse; width: 100%; margin: 6px 0 12px; }
 dialog#branches td, dialog#branches th { border-bottom: 1px solid #e2e8f0; padding: 4px 6px; text-align: left; font-size: 13px; vertical-align: top; }
@@ -169,6 +174,17 @@ dialog#about pre { max-height: 52vh; overflow: auto; font-size: 11px; white-spac
   <pre id="about-text"></pre>
   <form method="dialog"><button>閉じる</button></form>
 </dialog>
+<dialog id="names">
+  <h2>項目名の一覧 (英語・日本語・意味・例)</h2>
+  <p class="muted">英語の項目名は今までどおり使えます。 日本語は別名で、同じ項目を英語と日本語の両方で書くとエラーになります。 英語と日本語を混ぜて書いても構いません。 値 (SS400・H7・top など) は変わりません。</p>
+  <p><label>分野 <select id="names-domain"><option value="all">すべて</option><option value="mechanical">機械部品</option><option value="architecture">建築</option><option value="electrical">電気回路</option></select></label>
+  <label>検索 <input type="search" id="names-q" placeholder="直径 / diameter / 穴" autocomplete="off"></label></p>
+  <div id="names-body"></div>
+  <h3>日本語の項目名で書いた例を、入力欄に入れる</h3>
+  <p class="muted">今の入力は置き換わります。 必要なら先に、別のところへ控えてください。</p>
+  <div id="names-samples"></div>
+  <form method="dialog"><button>閉じる</button></form>
+</dialog>
 <nav id="steps" aria-label="作業工程">
   <button data-step="1"><span class="no">1</span>要件確認<span class="mark"></span></button>
   <button data-step="2"><span class="no">2</span>モデリング<span class="mark"></span></button>
@@ -184,6 +200,7 @@ dialog#about pre { max-height: 52vh; overflow: auto; font-size: 11px; white-spac
     <p id="error" role="alert" hidden></p>
     <div id="ed-notes" class="muted" role="note" aria-label="入力の注意" hidden></div>
     <details open><summary>書式メモ</summary><pre id="help"></pre></details>
+    <p><button id="names-open" type="button" title="項目名の英語・日本語・意味・例の一覧">項目名の一覧</button></p>
   </section>
   <section class="preview" aria-label="プレビュー">
     <div class="col-head"><span id="status">-</span><span class="spacer"></span><button id="reset-view">表示リセット</button></div>

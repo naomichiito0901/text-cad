@@ -457,3 +457,35 @@ function inputNotices(text, raw) {
   walk(NAME_GRAPH[String(dom)] || NAME_GRAPH.mechanical, raw, '', true);
   return out;
 }
+
+/* ---- 一覧 (画面のヘルプ・README の表の元) ---- */
+const NAME_TITLES = {
+  common: '最上位 (全分野)', project: 'project: の中',
+  mech_top: '機械部品: 最上位', part_kinds: 'parts: の項目の種類', solid: 'box / cylinder の中', hole_p: 'hole (parts:) の中', slot_p: 'slot (parts:) の中',
+  component: 'components の部品の中', assembly_item: 'assembly の項目', section_item: 'sections の項目',
+  feature_kinds: 'features: の項目の種類', sketch: 'sketch の中', slot_shape: 'sketch の slot の中', polygon_shape: 'sketch の polygon の中', poly_point: 'polyline の点 ({p, name})',
+  extrude: 'extrude / cut の中', revolve: 'revolve の中', hole_f: 'hole (features:) の中', pattern: 'pattern の種類', pattern_linear: 'pattern の linear の中', pattern_circular: 'pattern の circular の中',
+  edge_op: 'fillet / chamfer の中', edges: 'edges の中', face_ref: '面の指定 ({face, which})', dim_item: 'dim の項目',
+  arch_top: '建築: 最上位', wall_item: 'walls の項目', wall_body: 'walls の {wall: ...} の中', opening: 'doors / windows の中', room_item: 'rooms の項目',
+  elec_top: '電気回路: 最上位', elec_part: 'parts (電気回路) の項目', wire_item: 'wires の項目',
+};
+const NAME_SECTIONS = [
+  { label: '共通 (最上位・案件情報)', domains: ['mechanical', 'architecture', 'electrical'], tables: ['common', 'project'] },
+  { label: '機械部品 (parts: の書き方)', domains: ['mechanical'], tables: ['mech_top', 'part_kinds', 'solid', 'hole_p', 'slot_p', 'component', 'assembly_item', 'section_item'] },
+  { label: '機械部品 (features: の書き方)', domains: ['mechanical'], tables: ['feature_kinds', 'sketch', 'slot_shape', 'polygon_shape', 'poly_point', 'extrude', 'revolve', 'hole_f', 'pattern', 'pattern_linear', 'pattern_circular', 'edge_op', 'edges', 'face_ref', 'dim_item'] },
+  { label: '建築', domains: ['architecture'], tables: ['arch_top', 'wall_item', 'wall_body', 'opening', 'room_item'] },
+  { label: '電気回路', domains: ['electrical'], tables: ['elec_top', 'elec_part', 'wire_item'] },
+];
+/* Markdown の表 (README 用)。 NAME_SECTIONS の順 */
+function namesMarkdown() {
+  const out = [];
+  NAME_SECTIONS.forEach((sec) => {
+    out.push(`#### ${sec.label}`, '');
+    sec.tables.forEach((t) => {
+      out.push(`**${NAME_TITLES[t]}**`, '', '| 英語 | 日本語 | 意味 | 例 |', '|---|---|---|---|');
+      NAME_TABLES[t].forEach((r) => out.push(`| \`${r[0]}\` | ${r[1]} | ${r[2]} | ${r[3] ? '`' + r[3].replace(/\|/g, '\\|') + '`' : ''} |`));
+      out.push('');
+    });
+  });
+  return out.join('\n');
+}
