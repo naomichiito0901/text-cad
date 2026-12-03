@@ -1,0 +1,375 @@
+/* =====================================================================
+ * 項目名の日本語の別名 (J-2a)
+ *  - 表 (NAME_TABLES) が、英語・日本語・意味・例の、唯一の元。 読み替え・エラー表示・一覧ヘルプ・README の表は、すべてこの表から作る
+ *  - YAML を読んだ直後に、日本語の項目名を英語へ読み替える (normalizeSpec)。 そのあとの処理は、今までの英語の書き方だけを見る
+ *  - 別名は「場所ごと」に決める (壁の height = 高さ、建物全体の height = 壁高さ)。 値 (SS400 / H7 / top など) は変えない
+ *  - 英語だけの YAML は、読み替えで何も変わらない (同じオブジェクトをそのまま返す)
+ * ===================================================================== */
+const NAME_TABLES = {
+  // 全分野の共通 (いちばん上)
+  common: [
+    ['mode', '表示', '工程2の表示 (2d / 3d)', '表示: 3d'],
+    ['domain', '分野', 'mechanical / architecture / electrical', '分野: mechanical'],
+    ['project', '案件', '案件情報 (工程1)', '案件:'],
+    ['dimensions', '寸法', 'none で寸法の自動記入を止める', '寸法: none'],
+  ],
+  project: [
+    ['title', '図名', '図面の名前', '図名: ベースプレート'],
+    ['drawing_no', '図番', '図面番号', '図番: BP-001'],
+    ['material', '材質', '材質 (建築は構造)', '材質: SS400'],
+    ['designer', '設計者', '', '設計者: 設計者A'],
+    ['drafter', '作図者', '', '作図者: 作図者A'],
+    ['date', '作成日', '', '作成日: 2026-11-25'],
+    ['due', '納期', '', '納期: 2026-12-10'],
+    ['paper', '用紙', 'A4 / A3 / A2 / A1', '用紙: A3'],
+    ['scale', '尺度', 'auto または 1:2 など', '尺度: auto'],
+    ['standard', '図面規格', '', '図面規格: JIS B 0001'],
+    ['general_tolerance', '普通公差', '', '普通公差: JIS B 0405 中級'],
+    ['finish', '表面粗さ', '指示のない面の表面粗さ', '表面粗さ: Ra 6.3'],
+    ['rev', '版', 'A, B, …', '版: A'],
+    ['notes', '注記', '注記の一覧', ''],
+    ['step_format', 'STEP形式', 'AP242 / AP214', 'STEP形式: AP242'],
+    ['dxf_format', 'DXF形式', 'R2010 / R12', 'DXF形式: R2010'],
+  ],
+  // ---- 機械部品 ----
+  mech_top: [
+    ['parts', '部品', '形の一覧 (box / cylinder / hole / slot)', '部品:'],
+    ['components', '部品定義', '組立で使う部品の定義', '部品定義:'],
+    ['assembly', '組立', '部品の配置', '組立:'],
+    ['sections', '断面', '断面図の指定', '断面:'],
+    ['features', '形状', '作り方の一覧 (スケッチ → 押し出し …)', '形状:'],
+    ['dim', '寸法追加', '2 つの面の間の寸法 (features 用)', '寸法追加:'],
+  ],
+  part_kinds: [
+    ['box', '直方体', '', '- 直方体: {名前: base, 大きさ: [100, 50, 10]}'],
+    ['cylinder', '円柱', '', '- 円柱: {名前: boss, 直径: 20, 高さ: 15}'],
+    ['hole', '穴', '直方体にあける穴', '- 穴: {対象: base, 直径: 8, 位置: [20, 25]}'],
+    ['slot', '長穴', '直方体にあける長穴', '- 長穴: {対象: base, 幅: 8, 長さ: 28, 位置: [50, 25]}'],
+  ],
+  solid: [ // box / cylinder
+    ['name', '名前', '他の項目から参照する名前', '名前: base'],
+    ['size', '大きさ', '[幅, 奥行, 高さ]', '大きさ: [100, 50, 10]'],
+    ['at', '位置', '[x, y] または [x, y, z]', '位置: [80, 25, 10]'],
+    ['diameter', '直径', '円柱の直径', '直径: 20'],
+    ['height', '高さ', '円柱の高さ', '高さ: 15'],
+    ['tol', '公差', '軸の公差 (g6 など)', '公差: g6'],
+    ['finish', '仕上げ', '表面粗さ', '仕上げ: Ra 1.6'],
+    ['corner_radius', '角R', '直方体の縦の角の丸め', '角R: 6'],
+    ['chamfer', '上面取り', '上面 (上端) の C 面取り', '上面取り: 2'],
+    ['chamfer_bottom', '下面取り', '下面 (下端) の C 面取り', '下面取り: 1'],
+    ['fillet', '上丸め', '上端の R (円柱)', '上丸め: 2.5'],
+    ['fillet_bottom', '下丸め', '下端の R (円柱)', '下丸め: 2'],
+  ],
+  hole_p: [
+    ['target', '対象', 'あける相手の直方体の名前', '対象: base'],
+    ['diameter', '直径', '穴の直径', '直径: 8'],
+    ['at', '位置', '[x, y]', '位置: [20, 25]'],
+    ['fit', 'はめあい', '穴のはめあい (H7 など)', 'はめあい: H7'],
+    ['tol', '公差', '', ''],
+    ['depth', '深さ', '止まり穴の深さ', '深さ: 8'],
+    ['cbore_d', '座ぐり径', '', '座ぐり径: 11'],
+    ['cbore_depth', '座ぐり深さ', '', '座ぐり深さ: 6.5'],
+    ['csk_d', '皿径', '', '皿径: 10.4'],
+    ['csk_angle', '皿角度', '', '皿角度: 90'],
+    ['thread', 'ねじ', 'M6 など', 'ねじ: M6'],
+    ['thread_depth', 'ねじ深さ', '', 'ねじ深さ: 8'],
+    ['tilt', '傾き', '斜め穴の角度 (度)', '傾き: 30'],
+    ['tilt_dir', '傾き向き', '+x / -x / +y / -y', "傾き向き: '+x'"],
+  ],
+  slot_p: [
+    ['target', '対象', 'あける相手の直方体の名前', '対象: base'],
+    ['width', '幅', '長穴の幅', '幅: 8'],
+    ['length', '長さ', '長穴の全長', '長さ: 28'],
+    ['at', '位置', '長穴の中心 [x, y]', '位置: [78, 30]'],
+    ['dir', '向き', '長手の向き (x / y)', '向き: y'],
+  ],
+  component: [
+    ['title', '品名', '', '品名: ベースプレート'],
+    ['material', '材質', '', '材質: SS400'],
+    ['drawing_no', '図番', '', ''],
+    ['parts', '部品', '', ''],
+    ['features', '形状', '', ''],
+    ['dim', '寸法追加', '', ''],
+  ],
+  assembly_item: [
+    ['id', '記号', '配置した部品の記号', '記号: A1'],
+    ['part', '部品', '部品定義のキー', '部品: pin'],
+    ['at', '位置', '[x, y, z]', '位置: [20, 25, -5]'],
+    ['rotate', '回転', '0 / 90 / 180 / 270 (Z 軸まわり)', '回転: 90'],
+  ],
+  section_item: [
+    ['plane', '面', '断面の面 (x / y / z)', '面: y'],
+    ['at', '位置', '切る位置', '位置: 25'],
+  ],
+  // ---- 機械部品 (features の書き方) ----
+  feature_kinds: [
+    ['sketch', 'スケッチ', '断面の図形を描く', '- スケッチ: {識別名: base, 長方形: [80, 50]}'],
+    ['extrude', '押し出し', 'スケッチを厚みのある形にする', '- 押し出し: {識別名: body, スケッチ: base, 深さ: 12}'],
+    ['revolve', '回転', 'スケッチを軸のまわりに回す', ''],
+    ['cut', '切り取り', 'スケッチの形で切り取る', '- 切り取り: {スケッチ: {...}, 貫通: true}'],
+    ['hole', '穴', '面に穴をあける', '- 穴: {面: body.top, 位置: [15, 15], 直径: 6.6}'],
+    ['fillet', 'フィレット', '辺の丸め', '- フィレット: {辺: {平行: z}, 半径: 2}'],
+    ['chamfer', '面取り', '辺の面取り', '- 面取り: {辺: {面: top}, 距離: 0.5}'],
+  ],
+  sketch: [
+    ['id', '識別名', '他の項目から参照する名前', '識別名: base'],
+    ['plane', '平面', 'XY / XZ / YZ', '平面: XY'],
+    ['at', '位置', '平面の位置 (数値、または面の指定)', '位置: 0'],
+    ['origin', '原点', '[x, y]', '原点: [0, 0]'],
+    ['rect', '長方形', '[幅, 奥行] (角が原点)', '長方形: [80, 50]'],
+    ['circle', '円', '直径 (中心が原点)', '円: 10'],
+    ['slot', '長穴', '{幅, 長さ, 向き}', ''],
+    ['polyline', '折れ線', '閉じた図形の点の一覧', ''],
+    ['polygon', '多角形', '{辺数, 直径}', ''],
+    ['corner_radius', '角R', '長方形の角の丸め', '角R: 5'],
+  ],
+  slot_shape: [
+    ['width', '幅', '', ''],
+    ['length', '長さ', '', ''],
+    ['dir', '向き', 'x / y', ''],
+  ],
+  polygon_shape: [
+    ['sides', '辺数', '3 以上の整数', ''],
+    ['diameter', '直径', '外接円の直径', ''],
+  ],
+  poly_point: [
+    ['p', '点', '[x, y]', ''],
+    ['name', '名前', 'その点から次の点への辺 (側面) の名前', ''],
+  ],
+  extrude: [ // extrude / cut
+    ['id', '識別名', '', ''],
+    ['sketch', 'スケッチ', 'スケッチの識別名、またはその場で書く', 'スケッチ: base'],
+    ['depth', '深さ', '押し出す厚み', '深さ: 12'],
+    ['through', '貫通', 'true で貫通 (切り取り)', '貫通: true'],
+    ['direction', '方向', 'up / down / both', '方向: down'],
+    ['mode', '加え方', 'add / cut', ''],
+    ['body', '結合', 'merge (つなげる) / new (別の立体)', ''],
+    ['target', '対象', '切るボディの識別名、または all', ''],
+    ['tol', '公差', '', ''],
+    ['finish', '仕上げ', '', ''],
+    ['pattern', '並べ方', '穴・切り取りを並べる', ''],
+  ],
+  revolve: [
+    ['id', '識別名', '', ''],
+    ['sketch', 'スケッチ', '', ''],
+    ['axis', '軸', 'z だけ', ''],
+    ['angle', '角度', '度 (既定 360)', ''],
+    ['center', '中心', '回転軸の位置 [x, y]', ''],
+    ['mode', '加え方', 'add / cut', ''],
+    ['body', '結合', 'merge / new', ''],
+    ['target', '対象', '', ''],
+    ['tol', '公差', '', ''],
+    ['finish', '仕上げ', '', ''],
+  ],
+  hole_f: [
+    ['id', '識別名', '', ''],
+    ['on', '面', '穴をあける面', '面: body.top'],
+    ['at', '位置', '面の上の位置 [a, b]', '位置: [15, 15]'],
+    ['diameter', '直径', '', '直径: 6.6'],
+    ['depth', '深さ', '止まり穴', ''],
+    ['through', '貫通', '', '貫通: true'],
+    ['fit', 'はめあい', '', ''],
+    ['tol', '公差', '', ''],
+    ['thread', 'ねじ', '', ''],
+    ['thread_depth', 'ねじ深さ', '', ''],
+    ['tilt', '傾き', '', ''],
+    ['tilt_dir', '傾き向き', '', ''],
+    ['cbore_d', '座ぐり径', '', ''],
+    ['cbore_depth', '座ぐり深さ', '', ''],
+    ['csk_d', '皿径', '', ''],
+    ['csk_angle', '皿角度', '', ''],
+    ['pattern', '並べ方', '', ''],
+  ],
+  pattern: [
+    ['linear', '直線', '一直線に並べる', ''],
+    ['circular', '円周', '円周上に並べる', ''],
+  ],
+  pattern_linear: [
+    ['count', '個数', '最初の 1 つを含めた個数', ''],
+    ['pitch', 'ピッチ', '間隔 [a, b]', ''],
+  ],
+  pattern_circular: [
+    ['count', '個数', '', ''],
+    ['center', '中心', '[a, b]', ''],
+    ['angle', '角度', '既定 360', ''],
+  ],
+  edge_op: [ // fillet / chamfer
+    ['edges', '辺', '辺の選び方', ''],
+    ['radius', '半径', 'フィレットの半径', ''],
+    ['distance', '距離', '面取りの距離', ''],
+    ['body', '対象', 'ボディの識別名', ''],
+  ],
+  edges: [
+    ['parallel', '平行', 'x / y / z', ''],
+    ['of', '面', '面の指定 (その面の辺)', ''],
+    ['type', '種類', 'line / circle', ''],
+    ['radius', '半径', '', ''],
+    ['expect', '本数', '選ばれる辺の本数の確認', ''],
+    ['except', '除外', '除く辺', ''],
+  ],
+  face_ref: [
+    ['face', '面', '', ''],
+    ['which', '番目', '外側から数えた何番目か', ''],
+  ],
+  dim_item: [
+    ['from', '始点', '面の指定', ''],
+    ['to', '終点', '面の指定', ''],
+    ['text', '文字', '寸法の文字', ''],
+    ['tol', '公差', '', ''],
+    ['ref', '参考', 'true で参考寸法 (40)', ''],
+  ],
+  // ---- 建築 ----
+  arch_top: [
+    ['thickness', '壁厚', '既定の壁厚', '壁厚: 200'],
+    ['height', '壁高さ', '壁の高さ', '壁高さ: 2400'],
+    ['floor', '床', 'true で床を出力', '床: true'],
+    ['text_height', '文字高さ', '', ''],
+    ['elevations', '立面', '', ''],
+    ['walls', '壁', '壁の一覧', '壁:'],
+    ['doors', '戸', '戸の一覧', '戸:'],
+    ['windows', '窓', '窓の一覧', '窓:'],
+    ['rooms', '室', '室の一覧', '室:'],
+  ],
+  wall_item: [
+    ['wall', '壁', '', ''],
+    ['from', '始点', '[x, y]', '始点: [3000, 0]'],
+    ['to', '終点', '[x, y]', '終点: [3000, 4000]'],
+    ['thickness', '厚さ', '壁の厚さ', '厚さ: 150'],
+  ],
+  wall_body: [
+    ['from', '始点', '', ''],
+    ['to', '終点', '', ''],
+    ['thickness', '厚さ', '', ''],
+  ],
+  opening: [ // doors / windows
+    ['wall', '壁', '壁番号', '壁: 1'],
+    ['position', '位置', '壁の始点からの距離', '位置: 1000'],
+    ['width', '幅', '', '幅: 900'],
+    ['height', '高さ', '', '高さ: 2000'],
+    ['hinge', '吊元', 'start / end', ''],
+    ['swing', '開き', 'left / right', '開き: right'],
+    ['sill', '腰高', '窓の下端の高さ', '腰高: 900'],
+  ],
+  room_item: [
+    ['name', '室名', '', '室名: リビング'],
+    ['at', '位置', '室の中の 1 点 [x, y]', '位置: [1500, 2000]'],
+  ],
+  // ---- 電気回路 ----
+  elec_top: [
+    ['parts', '部品', '部品の一覧', '部品:'],
+    ['wires', '配線', '配線の一覧', '配線:'],
+    ['text_height', '文字高さ', '', ''],
+  ],
+  elec_part: [
+    ['id', '記号', '部品の記号 (R1 など)', '記号: R1'],
+    ['type', '種類', 'battery / resistor / led …', '種類: resistor'],
+    ['value', '値', '', '値: 330'],
+    ['at', '位置', '[x, y]', ''],
+  ],
+  wire_item: [
+    ['from', '始点', '部品の記号.ピン名', ''],
+    ['to', '終点', '部品の記号.ピン名', ''],
+    ['route', '経路', 'auto / top / bottom / direct', ''],
+  ],
+};
+
+/* 木 (場所ごとの、読み替えと子の指定)。 t: obj (項目名の表 + 子) / list / map (キーは自由) / kinds (1 項目 1 種類の一覧) */
+const NAME_GRAPH = (() => {
+  const o = (names, kids) => ({ t: 'obj', names, kids: kids || {} });
+  const l = (item) => ({ t: 'list', item });
+  const sketch = o('sketch', { slot: o('slot_shape'), polygon: o('polygon_shape'), polyline: l(o('poly_point')), at: o('face_ref') });
+  const faceObj = o('face_ref');
+  const extrude = o('extrude', { sketch, pattern: o('pattern', { linear: o('pattern_linear'), circular: o('pattern_circular') }) });
+  const edges = {}; edges.t = 'obj'; edges.names = 'edges'; edges.kids = { except: edges, of: faceObj };
+  const features = l({ t: 'kinds', names: 'feature_kinds', kinds: {
+    sketch, extrude, cut: extrude, revolve: o('revolve', { sketch }),
+    hole: o('hole_f', { on: faceObj, pattern: o('pattern', { linear: o('pattern_linear'), circular: o('pattern_circular') }) }),
+    fillet: o('edge_op', { edges }), chamfer: o('edge_op', { edges }),
+  } });
+  const dimlist = l(o('dim_item', { from: faceObj, to: faceObj }));
+  const parts = l({ t: 'kinds', names: 'part_kinds', kinds: { box: o('solid'), cylinder: o('solid'), hole: o('hole_p'), slot: o('slot_p') } });
+  const mech = o('mech_top', {
+    project: o('project'), parts, features, dim: dimlist,
+    components: { t: 'map', val: o('component', { parts, features, dim: dimlist }) },
+    assembly: l(o('assembly_item')), sections: l(o('section_item')),
+  });
+  const arch = o('arch_top', {
+    project: o('project'),
+    walls: l(o('wall_item', { wall: o('wall_body') })), doors: l(o('opening')), windows: l(o('opening')), rooms: l(o('room_item')),
+  });
+  const elec = o('elec_top', { project: o('project'), parts: l(o('elec_part')), wires: l(o('wire_item')) });
+  return { mechanical: mech, architecture: arch, electrical: elec };
+})();
+// 各場所の表は、共通の表 (mode / domain / project / dimensions) を先頭に足して使う
+const NAME_TOP_COMMON = 'common';
+
+const nameIndex = (() => {
+  const idx = {};
+  Object.keys(NAME_TABLES).forEach((t) => {
+    const en = new Map(), ja = new Map();
+    NAME_TABLES[t].forEach((r) => { en.set(r[0], r); ja.set(r[1], r); });
+    idx[t] = { en, ja };
+  });
+  return idx;
+})();
+// 場所 (表の名前) の、英語名 → 日本語名。 トップは common と合わせる
+const nameLookup = (table, top) => {
+  const a = nameIndex[table], c = top ? nameIndex[NAME_TOP_COMMON] : null;
+  return {
+    en: (k) => (a.en.has(k) ? k : (c && c.en.has(k) ? k : null)),
+    fromJa: (k) => (a.ja.has(k) ? a.ja.get(k)[0] : (c && c.ja.has(k) ? c.ja.get(k)[0] : null)),
+    toJa: (k) => (a.en.has(k) ? a.en.get(k)[1] : (c && c.en.has(k) ? c.en.get(k)[1] : null)),
+  };
+};
+
+/* 読み替え。 spec: jsyaml.load の結果。 戻り値: 読み替えたオブジェクト (別名が 1 つもなければ、spec そのもの)。
+   別名を使ったときは、戻り値に非列挙のプロパティ __names を付ける ({ all: { 英語名: [利用者が書いた名前, ...] }, at: { '<一覧名> の N 番目': { 英語名: 書いた名前 } } })。
+   JSON.stringify・ハッシュには出ない */
+function normalizeSpec(spec) {
+  if (!isObj(spec)) return spec;
+  const st = { changed: false, all: {}, at: {} };
+  const dom = spec.domain !== undefined ? spec.domain : spec['分野'];
+  const root = NAME_GRAPH[String(dom)] || NAME_GRAPH.mechanical;
+  const rec = (loc, en, user) => {
+    if (loc) loc[en] = user;
+    (st.all[en] = st.all[en] || []);
+    if (!st.all[en].includes(user)) st.all[en].push(user);
+  };
+  const walk = (node, v, label, loc, top, where) => {
+    if (!node) return v;
+    if (node.t === 'list') {
+      if (!Array.isArray(v)) return v;
+      return v.map((it, i) => {
+        const key = `${label} の ${i + 1} 番目`;
+        return walk(node.item, it, label, (st.at[key] = st.at[key] || {}), false, key);
+      });
+    }
+    if (node.t === 'map') {
+      if (!isObj(v)) return v;
+      const out = {};
+      Object.keys(v).forEach((k) => { out[k] = walk(node.val, v[k], label ? `${label}.${k}` : k, loc, false, where); });
+      return out;
+    }
+    if (!isObj(v)) return v;
+    const lk = nameLookup(node.names, top);
+    const out = {}, seen = {};
+    Object.keys(v).forEach((k) => {
+      let en = lk.en(k), user = k;
+      if (en === null) { const f = lk.fromJa(k); if (f !== null) { en = f; st.changed = true; } else en = k; }
+      if (seen[en] !== undefined) fail(`${where || label || '最上位'}: 「${seen[en]}」と「${k}」は同じ項目です。 どちらか 1 つだけ書いてください`);
+      seen[en] = user;
+      if (lk.en(en) !== null) rec(loc, en, user);
+      let val = v[k];
+      if (node.t === 'kinds') val = walk(node.kinds[en], val, label, loc, false, where);
+      else if (node.kids[en]) val = walk(node.kids[en], val, label ? `${label}.${en}` : en, loc, false, where);
+      out[en] = val;
+    });
+    return out;
+  };
+  const out = walk(root, spec, '', st.at[''] = {}, true);
+  if (!st.changed) return spec;
+  Object.defineProperty(out, '__names', { value: { all: st.all, at: st.at }, enumerable: false });
+  return out;
+}
+/* YAML の文章を読み、読み替えまで行う (画面・ブランチ・テストの共通の入口) */
+function loadSpec(text) { return normalizeSpec(jsyaml.load(text)); }

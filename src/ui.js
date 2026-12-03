@@ -602,7 +602,7 @@ function run() {
   texts[slot] = ed.value;
   persist();
   let spec;
-  try { spec = jsyaml.load(ed.value); }
+  try { spec = loadSpec(ed.value); }
   catch (e) {
     setError(`YAML の書式エラー${e.mark ? ` (${e.mark.line + 1} 行目)` : ''}: ${e.reason || e.message}`);
     return;
@@ -636,8 +636,8 @@ document.querySelectorAll('[data-domain]').forEach((b) => b.addEventListener('cl
 }));
 document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
   const m = b.dataset.mode;
-  if (/^mode:[ \t]*\S+/m.test(ed.value)) ed.value = ed.value.replace(/^mode:[ \t]*\S+/m, `mode: ${m}`);
-  else ed.value = `mode: ${m}\n` + ed.value;
+  if (/^(mode|表示):[ \t]*\S+/m.test(ed.value)) ed.value = ed.value.replace(/^(mode|表示):[ \t]*\S+/m, (m0, k) => `${k}: ${m}`);
+  else ed.value = `${/^(分野|案件):/m.test(ed.value) ? '表示' : 'mode'}: ${m}\n` + ed.value;
   fitNext = true; run();
 }));
 stepsEl.querySelectorAll('[data-step]').forEach((b) => b.addEventListener('click', () => goStep(+b.dataset.step)));
@@ -784,8 +784,8 @@ panel.addEventListener('click', async (e) => {
     { const rr = store.repos[slot]; if (rr) rr.reviseMark = rr.branches[MAIN_BRANCH]; } // 次の「変更理由から入れる」は、ここから後の版
     const nr = nextRev(P.rev);
     let txt = ed.value;
-    if (/^[ \t]+rev:[ \t]*.*$/m.test(txt)) txt = txt.replace(/^([ \t]+)rev:[ \t]*.*$/m, `$1rev: ${nr}`);
-    else if (/^project:.*$/m.test(txt)) txt = txt.replace(/^project:.*$/m, (m0) => `${m0}\n  rev: ${nr}`);
+    if (/^[ \t]+(rev|版):[ \t]*.*$/m.test(txt)) txt = txt.replace(/^([ \t]+)(rev|版):[ \t]*.*$/m, (m0, sp, k) => `${sp}${k}: ${nr}`);
+    else if (/^(project|案件):.*$/m.test(txt)) txt = txt.replace(/^(project|案件):.*$/m, (m0, k) => `${m0}\n  ${k === '案件' ? '版' : 'rev'}: ${nr}`);
     ed.value = txt;
     store.pendingNote = note; store.approval = null;
     flash = `版を ${nr} に改訂しました。内容を修正して再度検図してください`;
@@ -875,7 +875,7 @@ async function brShowDiff(aText, bText, label) {
   box.innerHTML = `<h3>差分: ${E(label)}</h3><p class="muted" id="br-diff-wait">計算中…</p>`;
   lastDiff = null;
   let a, b;
-  try { a = jsyaml.load(aText); b = jsyaml.load(bText); } catch (err) { box.innerHTML = `<h3>差分: ${E(label)}</h3><p class="warn-text">YAML を読めないため、形の差は出せません (${E(String(err.message).split('\n')[0])})。 行の差: ${(() => { const d = lineDiffStat(aText, bText); return `+${d.added} / −${d.removed} 行`; })()}</p>`; return; }
+  try { a = loadSpec(aText); b = loadSpec(bText); } catch (err) { box.innerHTML = `<h3>差分: ${E(label)}</h3><p class="warn-text">YAML を読めないため、形の差は出せません (${E(String(err.message).split('\n')[0])})。 行の差: ${(() => { const d = lineDiffStat(aText, bText); return `+${d.added} / −${d.removed} 行`; })()}</p>`; return; }
   const ch = specChanges(a, b), ls = lineDiffStat(aText, bText), kindJa = { added: '追加', removed: '削除', changed: '変更' };
   let html = `<h3>差分: ${E(label)}</h3><p>行の差: <b>+${ls.added} / −${ls.removed}</b> 行</p>`;
   html += `<table id="br-diff-items"><tr><th>項目</th><th>変更</th></tr>${ch.project.map((x) => `<tr><td>project.${E(x.key)}</td><td>${E(String(x.from === undefined ? '(なし)' : x.from))} → ${E(String(x.to === undefined ? '(なし)' : x.to))}</td></tr>`).join('')}${ch.features.map((x) => `<tr><td>${E(x.group === '本体' ? '' : x.group + ' / ')}${E(x.kind)} <code>${E(x.ref)}</code></td><td>${kindJa[x.change]}</td></tr>`).join('')}${!ch.project.length && !ch.features.length ? '<tr><td colspan="2" class="muted">項目の違いはありません</td></tr>' : ''}</table>`;
@@ -914,7 +914,7 @@ async function brVerify() {
     else if (Kernel.state.phase !== 'ready') res.note = '計算エンジンが使えないため、形は検証していません';
     else if (errBox.textContent) { res.shape = 'error'; res.note = 'YAML にエラーがあるため、形は検証できません'; }
     else {
-      const baseId = repoMergeBase(r, r.branches[r.current], mg.theirs), spec = (t) => jsyaml.load(t);
+      const baseId = repoMergeBase(r, r.branches[r.current], mg.theirs), spec = (t) => loadSpec(t);
       const v = await Kernel.call('verifyMerge', { base: modelOfSpec(spec(r.commits[baseId].text)), ours: modelOfSpec(spec(repoHead(r).text)), theirs: modelOfSpec(spec(r.commits[mg.theirs].text)), merged: modelOfSpec(spec(merged)) });
       res.parts = v.parts; res.diff = v.parts.reduce((t, x) => t + x.diff, 0);
       res.shape = v.parts.every((x) => x.ok && x.valid) ? 'ok' : 'mismatch';
@@ -984,10 +984,10 @@ brLabel();
 window.__cad = {
   get lastCopied() { return lastCopied; },
   kernel: Kernel,
-  get repos() { return store.repos; }, repoApi: { repoReasonsSince, repoExportFiles, repoInit, repoCommit, repoCreateBranch, modelOfText: (t) => modelOfSpec(jsyaml.load(t)), specChanges, featureItems, lineDiffStat, diff3Merge, mergeMarked, findConflicts, resolveConflict, repoMergePlan, repoMergeBase, repoCheckout, repoDeleteBranch, repoLog, repoHead, repoDirty, repoAncestors, repoValid, branchNameError },
+  get repos() { return store.repos; }, repoApi: { repoReasonsSince, repoExportFiles, repoInit, repoCommit, repoCreateBranch, modelOfText: (t) => modelOfSpec(loadSpec(t)), specChanges, featureItems, lineDiffStat, diff3Merge, mergeMarked, findConflicts, resolveConflict, repoMergePlan, repoMergeBase, repoCheckout, repoDeleteBranch, repoLog, repoHead, repoDirty, repoAncestors, repoValid, branchNameError },
   run, goStep, kernelExport, interferenceFor, floatingParts,
   // 干渉の計算が終わるまで待つ (テスト用)
   settled: async () => { for (let i = 0; i < 2000 && wf && ((wf.interference && wf.interference.state === 'pending') || (wf.drawings && wf.drawings.some((x) => x.d.state === 'pending'))); i++) await new Promise((r) => setTimeout(r, 30)); }, kernelModelOf, get cur() { return cur; }, get wf() { return wf; }, store, toDXF, toDXFText, dxfUnencodable, dxfSjisText, DXF_FORMATS, toSTL, makeZip, sheetSVG,
-  parseMech, holeSteps, parseFeatures, expandMech, expandedText, featureParts, FACE_NAMES, solidsOf, buildDrawing, sectionFor, buildSectionDrawing, collinearReduce, parseSections, build3dMech, conformPolys, buildScene, buildWorkflow, stepHeader, toIFC, jsyaml,
+  parseMech, holeSteps, parseFeatures, expandMech, expandedText, featureParts, FACE_NAMES, solidsOf, buildDrawing, sectionFor, buildSectionDrawing, collinearReduce, parseSections, build3dMech, conformPolys, buildScene, buildWorkflow, stepHeader, toIFC, jsyaml, hashSpec, normalizeSpec, loadSpec, NAME_TABLES, NAME_GRAPH,
   samples: { single: SAMPLES.mechanical, assembly: SAMPLE_ASM, shape: SAMPLE_FEAT, holes: SAMPLE_HOLES, sketch: SAMPLE_SK, arch: SAMPLES.architecture },
 };
