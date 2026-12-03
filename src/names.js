@@ -489,3 +489,61 @@ function namesMarkdown() {
   });
   return out.join('\n');
 }
+
+/* =====================================================================
+ * N-1: 命令用の列 (型・単位・必須・既定値・命令での呼び名)
+ * 日本語の定型文で YAML を書き換える機能 (docs/命令の文法.md) が、項目ごとに知っておくことを、対応表の行に結びつけて持つ。
+ *   キーは '<表>.<英語名>'。 値:
+ *     type : 値の型  pos (0 より大きい数) / vec2 / vec3 ([x, y] / [x, y, z]) / text (文字) / ref (板の名前) / name (識別名) / enum (values から選ぶ)
+ *     unit : 'mm' / '度' / ''
+ *     req  : true (必須) / false (省略できる) / 'unlessThread' (ねじを指定しないときは必須)
+ *     def  : 省略したときの値 (null は既定値なし。 name は自動で付く)
+ *     need : 一緒に指定が要る項目 (英語名)
+ *     eg   : 例の値 (テストで、実際に読めることを確かめる)
+ *     cmd  : 命令での呼び名。 i は、値が並び (vec) のときの何番目か (0 から)。 clear は、その項目を消す言葉 (値なし)
+ *   命令の対象にしない行は、CMD_OUT に理由を書く (表のすべての行が、CMD_COLS か CMD_OUT のどちらかにある。 テストで確かめる)
+ * ===================================================================== */
+const CMD_KIND = { // 種類の呼び名 (対象の最初の言葉)
+  box: ['板', '直方体'], hole: ['穴'], slot: ['長穴'],
+};
+const CMD_VERBS = ['追加', '変更', '削除', '複製', '移動'];
+const CMD_WORDS = { // 値を持たない言葉
+  '貫通': '穴の深さを消す (書かなければ貫通)', '上面': '穴・長穴の既定の向き (YAML は変えない)',
+};
+const CMD_COLS = {
+  'solid.name': { type: 'name', unit: '', req: false, def: null, eg: 'base', cmd: [{ n: '名前' }] },
+  'solid.size': { type: 'vec3', unit: 'mm', req: true, def: null, eg: [100, 50, 10], cmd: [{ n: '大きさ' }, { n: '幅', i: 0 }, { n: '奥行', i: 1 }, { n: '高さ', i: 2 }] },
+  'solid.at': { type: 'vec3', unit: 'mm', req: false, def: [0, 0, 0], eg: [5, 6, 7], cmd: [{ n: '位置' }, { n: 'x', i: 0 }, { n: 'y', i: 1 }, { n: 'z', i: 2 }] },
+  'solid.finish': { type: 'text', unit: '', req: false, def: null, eg: 'Ra 1.6', cmd: [{ n: '仕上げ' }] },
+  'solid.corner_radius': { type: 'pos', unit: 'mm', req: false, def: null, eg: 2, cmd: [{ n: '角R' }] },
+  'solid.chamfer': { type: 'pos', unit: 'mm', req: false, def: null, eg: 1, cmd: [{ n: '上面取り' }] },
+  'solid.chamfer_bottom': { type: 'pos', unit: 'mm', req: false, def: null, eg: 1, cmd: [{ n: '下面取り' }] },
+  'hole_p.target': { type: 'ref', unit: '', req: true, def: null, eg: 'base', cmd: [{ n: '板' }] }, // 省略したときは、命令側が「直前に触った板」を補う (YAML には必ず書く)
+  'hole_p.diameter': { type: 'pos', unit: 'mm', req: 'unlessThread', def: null, eg: 6, cmd: [{ n: '直径' }] },
+  'hole_p.at': { type: 'vec2', unit: 'mm', req: true, def: null, eg: [20, 25], cmd: [{ n: '位置' }, { n: 'x', i: 0 }, { n: 'y', i: 1 }] },
+  'hole_p.fit': { type: 'text', unit: '', req: false, def: null, eg: 'H7', cmd: [{ n: 'はめあい' }] },
+  'hole_p.tol': { type: 'text', unit: '', req: false, def: null, eg: 'H8', cmd: [{ n: '公差' }] },
+  'hole_p.depth': { type: 'pos', unit: 'mm', req: false, def: null, eg: 5, cmd: [{ n: '深さ' }, { n: '貫通', clear: true }] },
+  'hole_p.cbore_d': { type: 'pos', unit: 'mm', req: false, def: null, need: ['cbore_depth'], eg: 11, cmd: [{ n: '座ぐり径' }] },
+  'hole_p.cbore_depth': { type: 'pos', unit: 'mm', req: false, def: null, need: ['cbore_d'], eg: 4, cmd: [{ n: '座ぐり深さ' }] },
+  'hole_p.csk_d': { type: 'pos', unit: 'mm', req: false, def: null, eg: 10, cmd: [{ n: '皿径' }] },
+  'hole_p.csk_angle': { type: 'pos', unit: '度', req: false, def: 90, need: ['csk_d'], eg: 90, cmd: [{ n: '皿角度' }] },
+  'hole_p.thread': { type: 'text', unit: '', req: false, def: null, eg: 'M6', cmd: [{ n: 'ねじ' }] },
+  'hole_p.thread_depth': { type: 'pos', unit: 'mm', req: false, def: null, need: ['thread'], eg: 6, cmd: [{ n: 'ねじ深さ' }] },
+  'hole_p.tilt': { type: 'pos', unit: '度', req: false, def: null, eg: 30, cmd: [{ n: '傾き' }] },
+  'hole_p.tilt_dir': { type: 'enum', values: ['+x', '-x', '+y', '-y'], unit: '', req: false, def: '+x', need: ['tilt'], eg: '+y', cmd: [{ n: '傾き向き' }] },
+  'slot_p.target': { type: 'ref', unit: '', req: true, def: null, eg: 'base', cmd: [{ n: '板' }] },
+  'slot_p.width': { type: 'pos', unit: 'mm', req: true, def: null, eg: 8, cmd: [{ n: '幅' }] },
+  'slot_p.length': { type: 'pos', unit: 'mm', req: true, def: null, eg: 28, cmd: [{ n: '長さ' }] },
+  'slot_p.at': { type: 'vec2', unit: 'mm', req: true, def: null, eg: [50, 25], cmd: [{ n: '位置' }, { n: 'x', i: 0 }, { n: 'y', i: 1 }] },
+  'slot_p.dir': { type: 'enum', values: ['x', 'y'], unit: '', req: false, def: 'x', eg: 'y', cmd: [{ n: '向き' }] },
+};
+const CMD_OUT = { // 命令の対象にしない行と、その理由
+  'part_kinds.cylinder': '円柱は、範囲を広げるときに入れる (最初は板・穴・長穴だけ)',
+  'solid.diameter': '円柱の項目 (範囲外)', 'solid.height': '円柱の項目 (範囲外)', 'solid.fillet': '円柱の項目 (範囲外)', 'solid.fillet_bottom': '円柱の項目 (範囲外)',
+  'solid.tol': '軸の公差 (円柱の項目)。 板には使わない',
+};
+/* 種類の行 (part_kinds) の命令での呼び名 */
+const CMD_KIND_TABLE = { 'part_kinds.box': 'box', 'part_kinds.hole': 'hole', 'part_kinds.slot': 'slot' };
+/* 項目の表 (solid / hole_p / slot_p) が、どの種類に当たるか */
+const CMD_TABLES = { box: 'solid', hole: 'hole_p', slot: 'slot_p' };
