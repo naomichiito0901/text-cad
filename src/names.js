@@ -352,6 +352,7 @@ function normalizeSpec(spec) {
     }
     if (!isObj(v)) return v;
     const lk = nameLookup(node.names, top);
+    if (loc) (loc.__t = loc.__t || []).push(node.names);
     const out = {}, seen = {};
     Object.keys(v).forEach((k) => {
       let en = lk.en(k), user = k;
@@ -373,3 +374,86 @@ function normalizeSpec(spec) {
 }
 /* YAML の文章を読み、読み替えまで行う (画面・ブランチ・テストの共通の入口) */
 function loadSpec(text) { return normalizeSpec(jsyaml.load(text)); }
+
+/* ---- エラー表示を、利用者が書いた名前にする (J-2b) ----
+   メッセージの頭にある場所 (「parts の 2 番目」など) で、その項目の中で書かれた名前を引く。 場所がなければ、書類全体で書かれた名前を使う。
+   同じ項目を、場所によって英語と日本語で書き分けた書類では「diameter(直径)」と両方を出す。 英語だけの書類 (__names なし) は、何も変えない */
+const NAME_ALL_KEYS = (() => { const s = new Set(); Object.keys(NAME_TABLES).forEach((t) => NAME_TABLES[t].forEach((r) => s.add(r[0]))); return s; })();
+const NAME_JA_OF = (() => { const m = new Map(); Object.keys(NAME_TABLES).forEach((t) => NAME_TABLES[t].forEach((r) => { (m.get(r[0]) || m.set(r[0], new Set()).get(r[0])).add(r[1]); })); return m; })();
+function translateNames(msg, spec) {
+  const nm = isObj(spec) ? spec.__names : null;
+  if (!nm || typeof msg !== 'string') return msg;
+  const m0 = /^(.+? の \d+ 番目)/.exec(msg);
+  const loc = (m0 && nm.at[m0[1]]) || null;
+  const itemJa = !!loc && Object.keys(loc).some((k) => k !== '__t' && loc[k] !== k);
+  const pick = (en) => {
+    if (loc && loc[en] !== undefined && en !== '__t') return loc[en];
+    const all = nm.all[en] || [];
+    if (all.length === 1) return all[0];
+    if (all.length > 1) return `${en}(${all.filter((x) => x !== en).join('/') || en})`;
+    if (itemJa) {
+      const js = new Set();
+      (loc.__t || []).forEach((t) => { const r = nameIndex[t] && nameIndex[t].en.get(en); if (r) js.add(r[1]); });
+      if (js.size === 1) return [...js][0];
+      const j = NAME_JA_OF.get(en); if (j && j.size === 1) return [...j][0];
+    }
+    return en;
+  };
+  // locator の中の項目名・文中の項目名とも、項目名として書かれている語だけを置き換える (語の途中・id・値は変えない)
+  const chain = /(?<![\w.])[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*(?![\w])/g;
+  return msg.replace(chain, (tok) => {
+    const segs = tok.split('.');
+    if (!segs.every((s) => NAME_ALL_KEYS.has(s))) return tok;
+    const hasLoc = (s) => (loc && s !== '__t' && loc[s] !== undefined) || nm.all[s] !== undefined;
+    if (!segs.some(hasLoc) && !(itemJa && segs.some((s) => NAME_JA_OF.has(s)))) return tok;
+    return segs.map(pick).join('.');
+  });
+}
+
+/* ---- 入力欄の下の注意書き (検図ではない。 表示するだけ) ----
+   知らない項目名 (打ち間違い。 もしかして候補つき)・全角のコロン・全角スペースの字下げ・全角数字の値。 raw は jsyaml.load の結果 (読み替え前) */
+function nameDistance(a, b) {
+  const A = [...a], B = [...b];
+  const d = Array.from({ length: A.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= B.length; j++) d[0][j] = j;
+  for (let i = 1; i <= A.length; i++) for (let j = 1; j <= B.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (A[i - 1] === B[j - 1] ? 0 : 1));
+  return d[A.length][B.length];
+}
+function inputNotices(text, raw) {
+  const out = [];
+  String(text).split('\n').forEach((line, i) => {
+    const code = line.replace(/\s#.*$/, '').replace(/^\s*#.*$/, '');
+    if (/^　/.test(code)) out.push(`${i + 1} 行目: 行頭に全角スペースがあります。 字下げは半角スペースにしてください`);
+    if (/^[\s\-]*[^\s:#\[\]{},'"]+：/.test(code)) out.push(`${i + 1} 行目: 全角のコロン「：」があります。 半角の「:」にしてください`);
+    if (/^[\s\-]*[^\s:#]+:\s*[０-９][０-９.．]*\s*$/.test(code)) out.push(`${i + 1} 行目: 値が全角の数字です。 半角の数字にしてください`);
+  });
+  if (!isObj(raw)) return out;
+  const seen = new Set();
+  const note = (k, tbl, where) => {
+    const key = `${where}|${k}`;
+    if (seen.has(key)) return; seen.add(key);
+    const cands = [];
+    NAME_TABLES[tbl].forEach((r) => { cands.push(r[0], r[1]); });
+    if (tbl !== 'common') { /* 最上位の表だけは共通の項目も候補 */ }
+    let best = null, bd = 99;
+    cands.forEach((c) => { const dd = nameDistance(k, c); const lim = [...c].length <= 2 ? 1 : 2; if (dd <= lim && dd < bd) { bd = dd; best = c; } });
+    out.push(`${where}: 知らない項目名「${k}」は使われません${best ? ` (もしかして: ${best})` : ''}`);
+  };
+  const walk = (node, v, where, top) => {
+    if (!node) return;
+    if (node.t === 'list') { if (Array.isArray(v)) v.forEach((x, i) => walk(node.item, x, `${where.split(' の ')[0]} の ${i + 1} 番目`)); return; }
+    if (node.t === 'map') { if (isObj(v)) Object.keys(v).forEach((k) => walk(node.val, v[k], `${where}.${k}`)); return; }
+    if (!isObj(v)) return;
+    const lk = nameLookup(node.names, top);
+    Object.keys(v).forEach((k) => {
+      let en = lk.en(k);
+      if (en === null) en = lk.fromJa(k);
+      if (en === null) { note(k, node.names, where || '最上位'); return; }
+      const sub = node.t === 'kinds' ? node.kinds[en] : (node.kids || {})[en];
+      walk(sub, v[k], where ? where : en, false);
+    });
+  };
+  const dom = raw.domain !== undefined ? raw.domain : raw['分野'];
+  walk(NAME_GRAPH[String(dom)] || NAME_GRAPH.mechanical, raw, '', true);
+  return out;
+}

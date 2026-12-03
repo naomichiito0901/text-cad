@@ -444,6 +444,11 @@ function setTabs() {
   });
 }
 const fmt = (n) => (Math.round(n * 100) / 100).toLocaleString('ja-JP');
+const notesBox = $('ed-notes');
+function setNotes(list) {
+  notesBox.innerHTML = list.slice(0, 5).map((t) => `<div>${E(t)}</div>`).join('') + (list.length > 5 ? `<div>ほか ${list.length - 5} 件</div>` : '');
+  notesBox.hidden = !list.length;
+}
 function setError(msg) {
   errBox.textContent = msg || '';
   errBox.hidden = !msg;
@@ -495,7 +500,7 @@ function panel5() {
   const rules = wf.rules, errs = errorsOf(), warns = warnsOf();
   const group = (title, sev) => {
     const rs = rules.filter((r) => r.sev === sev);
-    return `<h3>${title}</h3><table class="grid">${rs.map((r) => `<tr class="${r.ok ? '' : 'row-' + sev}"><td class="c">${r.ok ? '<span class="chip ok">✓</span>' : `<span class="chip ${sev === 'error' ? 'ng' : sev === 'warn' ? 'warn' : 'info'}">${sev === 'error' ? 'NG' : sev === 'warn' ? '警告' : '指摘'}</span>`}</td><td class="id">${r.id}</td><td>${E(r.name)}${!r.ok && r.detail ? `<div class="detail">${E(r.detail)}</div>` : ''}</td></tr>`).join('')}</table>`;
+    return `<h3>${title}</h3><table class="grid">${rs.map((r) => `<tr class="${r.ok ? '' : 'row-' + sev}"><td class="c">${r.ok ? '<span class="chip ok">✓</span>' : `<span class="chip ${sev === 'error' ? 'ng' : sev === 'warn' ? 'warn' : 'info'}">${sev === 'error' ? 'NG' : sev === 'warn' ? '警告' : '指摘'}</span>`}</td><td class="id">${r.id}</td><td>${E(r.name)}${!r.ok && r.detail ? `<div class="detail">${E(translateNames(r.detail, wf.spec))}</div>` : ''}</td></tr>`).join('')}</table>`;
   };
   const ap = store.approval, valid = approvalValid();
   let box;
@@ -602,18 +607,21 @@ function run() {
   texts[slot] = ed.value;
   persist();
   let spec;
-  try { spec = loadSpec(ed.value); }
+  let raw;
+  try { raw = jsyaml.load(ed.value); spec = normalizeSpec(raw); }
   catch (e) {
-    setError(`YAML の書式エラー${e.mark ? ` (${e.mark.line + 1} 行目)` : ''}: ${e.reason || e.message}`);
+    setNotes([]);
+    setError(e instanceof SpecError ? e.message : `YAML の書式エラー${e.mark ? ` (${e.mark.line + 1} 行目)` : ''}: ${e.reason || e.message}`);
     return;
   }
+  setNotes(inputNotices(ed.value, raw));
   let scene, w = null;
   try {
     scene = buildScene(spec);
     if (WF_DOMAINS.has(scene.domain)) w = buildWorkflow(spec, scene);
   } catch (e) {
     if (e instanceof SpecError) {
-      setError(e.message);
+      setError(translateNames(e.message, spec));
       if (isObj(spec) && DOMAINS[spec.domain]) { curDomain = spec.domain; curMode = String(spec.mode ?? '2d').toLowerCase(); setTabs(); }
       return;
     }
@@ -988,6 +996,6 @@ window.__cad = {
   run, goStep, kernelExport, interferenceFor, floatingParts,
   // 干渉の計算が終わるまで待つ (テスト用)
   settled: async () => { for (let i = 0; i < 2000 && wf && ((wf.interference && wf.interference.state === 'pending') || (wf.drawings && wf.drawings.some((x) => x.d.state === 'pending'))); i++) await new Promise((r) => setTimeout(r, 30)); }, kernelModelOf, get cur() { return cur; }, get wf() { return wf; }, store, toDXF, toDXFText, dxfUnencodable, dxfSjisText, DXF_FORMATS, toSTL, makeZip, sheetSVG,
-  parseMech, holeSteps, parseFeatures, expandMech, expandedText, featureParts, FACE_NAMES, solidsOf, buildDrawing, sectionFor, buildSectionDrawing, collinearReduce, parseSections, build3dMech, conformPolys, buildScene, buildWorkflow, stepHeader, toIFC, jsyaml, hashSpec, normalizeSpec, loadSpec, NAME_TABLES, NAME_GRAPH,
+  parseMech, holeSteps, parseFeatures, expandMech, expandedText, featureParts, FACE_NAMES, solidsOf, buildDrawing, sectionFor, buildSectionDrawing, collinearReduce, parseSections, build3dMech, conformPolys, buildScene, buildWorkflow, stepHeader, toIFC, jsyaml, hashSpec, normalizeSpec, loadSpec, translateNames, inputNotices, NAME_TABLES, NAME_GRAPH,
   samples: { single: SAMPLES.mechanical, assembly: SAMPLE_ASM, shape: SAMPLE_FEAT, holes: SAMPLE_HOLES, sketch: SAMPLE_SK, arch: SAMPLES.architecture },
 };
