@@ -264,6 +264,35 @@ try { const raw = localStorage.getItem(KEY); if (raw) restore(JSON.parse(raw)); 
 /* ---------- ワークフロー計算 (分野ごとのアダプタ) ---------- */
 const WF_DOMAINS = new Set(['mechanical', 'architecture']);
 const LICENSES = ($('licenses-text') ? $('licenses-text').textContent : '').trim();
+/* 項目名の一覧 (J-3): 表 (NAME_TABLES) から作る。 分野で絞り込み・検索ができる */
+const JA_SAMPLE_BUTTONS = [['mechanical', '機械部品 (標準)'], ['holes', '穴'], ['shape', '形状'], ['sketch', 'スケッチ'], ['assembly', '組立'], ['architecture', '建築'], ['electrical', '電気回路']];
+function renderNames() {
+  const dom = $('names-domain').value, q = $('names-q').value.trim().toLowerCase();
+  let html = '';
+  NAME_SECTIONS.forEach((sec) => {
+    if (dom !== 'all' && !sec.domains.includes(dom) && sec.tables[0] !== 'common') return;
+    let inner = '';
+    sec.tables.forEach((t) => {
+      const rows = NAME_TABLES[t].filter((r) => !q || r.join(' ').toLowerCase().includes(q));
+      if (!rows.length) return;
+      inner += `<h4>${E(NAME_TITLES[t])}</h4><table><thead><tr><th>英語</th><th>日本語</th><th>意味</th><th>例</th></tr></thead><tbody>${rows.map((r) => `<tr><td><code>${E(r[0])}</code></td><td>${E(r[1])}</td><td>${E(r[2])}</td><td>${r[3] ? `<code>${E(r[3])}</code>` : ''}</td></tr>`).join('')}</tbody></table>`;
+    });
+    if (inner) html += `<h3>${E(sec.label)}</h3>${inner}`;
+  });
+  $('names-body').innerHTML = html || '<p class="muted">該当する項目名がありません。</p>';
+}
+$('names-open').addEventListener('click', () => {
+  $('names-domain').value = curDomain; $('names-q').value = '';
+  $('names-samples').innerHTML = JA_SAMPLE_BUTTONS.map(([k, l]) => `<button type="button" data-ja="${k}">${E(l)}</button>`).join(' ');
+  renderNames(); $('names').showModal();
+});
+$('names-domain').addEventListener('change', renderNames);
+$('names-q').addEventListener('input', renderNames);
+$('names-samples').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-ja]'); if (!b) return;
+  const k = b.dataset.ja, d = k === 'architecture' || k === 'electrical' ? k : 'mechanical';
+  texts[slot] = ed.value; slot = d; ed.value = SAMPLES_JA[k]; dwgIdx = 0; fitNext = true; flash = ''; $('names').close(); run();
+});
 $('about-open').addEventListener('click', () => { $('about-text').textContent = LICENSES; $('about-offline').hidden = Kernel.mode !== 'web'; $('about').showModal(); });
 // 体積の表示 (mm³): 10 未満は小数 1 桁、それ以上は整数
 const fmtVol = (v) => (v < 10 ? v.toFixed(1) : Math.round(v).toLocaleString('ja-JP'));
@@ -996,6 +1025,6 @@ window.__cad = {
   run, goStep, kernelExport, interferenceFor, floatingParts,
   // 干渉の計算が終わるまで待つ (テスト用)
   settled: async () => { for (let i = 0; i < 2000 && wf && ((wf.interference && wf.interference.state === 'pending') || (wf.drawings && wf.drawings.some((x) => x.d.state === 'pending'))); i++) await new Promise((r) => setTimeout(r, 30)); }, kernelModelOf, get cur() { return cur; }, get wf() { return wf; }, store, toDXF, toDXFText, dxfUnencodable, dxfSjisText, DXF_FORMATS, toSTL, makeZip, sheetSVG,
-  parseMech, holeSteps, parseFeatures, expandMech, expandedText, featureParts, FACE_NAMES, solidsOf, buildDrawing, sectionFor, buildSectionDrawing, collinearReduce, parseSections, build3dMech, conformPolys, buildScene, buildWorkflow, stepHeader, toIFC, jsyaml, hashSpec, normalizeSpec, loadSpec, translateNames, inputNotices, NAME_TABLES, NAME_GRAPH,
+  parseMech, holeSteps, parseFeatures, expandMech, expandedText, featureParts, FACE_NAMES, solidsOf, buildDrawing, sectionFor, buildSectionDrawing, collinearReduce, parseSections, build3dMech, conformPolys, buildScene, buildWorkflow, stepHeader, toIFC, jsyaml, hashSpec, SAMPLES_JA, namesMarkdown, NAME_TITLES, NAME_SECTIONS, normalizeSpec, loadSpec, translateNames, inputNotices, NAME_TABLES, NAME_GRAPH,
   samples: { single: SAMPLES.mechanical, assembly: SAMPLE_ASM, shape: SAMPLE_FEAT, holes: SAMPLE_HOLES, sketch: SAMPLE_SK, arch: SAMPLES.architecture },
 };
