@@ -182,6 +182,7 @@ dialog#about pre { max-height: 52vh; overflow: auto; font-size: 11px; white-spac
     <div class="col-head"><span>入力 (YAML 形式)</span><span class="spacer"></span><button id="load-holes" title="ねじ穴・斜め穴・長穴の例を読み込む">穴サンプル</button><button id="load-feat" title="角R・座ぐり・皿穴・止まり穴・面取りの例を読み込む">形状サンプル</button><button id="load-sk" title="スケッチ→押し出し形式(features:)の例を読み込む">スケッチサンプル</button><button id="load-asm" title="部品定義・配置・部品表の例を読み込む">組立サンプル</button><button id="reset-text" title="この分野のサンプルに戻す">サンプルに戻す</button></div>
     <textarea id="editor" spellcheck="false" autocomplete="off" aria-label="図面定義テキスト"></textarea>
     <p id="error" role="alert" hidden></p>
+    <div id="ed-notes" class="muted" role="note" aria-label="入力の注意" hidden></div>
     <details open><summary>書式メモ</summary><pre id="help"></pre></details>
   </section>
   <section class="preview" aria-label="プレビュー">
