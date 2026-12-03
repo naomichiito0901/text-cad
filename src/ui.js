@@ -4,177 +4,198 @@
 const SAMPLES = {
   mechanical: `# 機械部品: 穴あきベースプレートと円柱ボス (単位 mm)
 mode: 3d            # 工程2の表示: 2d (上面図) / 3d
-domain: mechanical
+domain: mechanical  # 分野: mechanical (機械部品) / architecture (建築) / electrical (電気回路)
 project:            # 工程1: 案件情報
-  title: ベースプレート
-  drawing_no: BP-001
-  material: SS400
-  designer: 設計者A
-  drafter: 作図者A
-  date: 2026-11-25
-  due: 2026-12-10
-  paper: A3         # A3 / A4
-  scale: auto       # auto または 1:2 など
-  standard: JIS B 0001
-  general_tolerance: JIS B 0405 中級
+  title: ベースプレート      # 図名
+  drawing_no: BP-001         # 図番
+  material: SS400            # 材質
+  designer: 設計者A          # 設計者
+  drafter: 作図者A           # 作図者
+  date: 2026-11-25           # 作成日
+  due: 2026-12-10            # 納期
+  paper: A3         # 用紙: A3 / A4
+  scale: auto       # 尺度: auto または 1:2 など
+  standard: JIS B 0001       # 図面規格
+  general_tolerance: JIS B 0405 中級   # 普通公差
   finish: Ra 6.3    # 指示のない面の表面粗さ
   step_format: AP242  # 3D の STEP の形式: AP242 (標準) / AP214
   dxf_format: R2010   # DXF の形式: R2010 (標準。UTF-8) / R12 (旧 CAD 互換。日本語環境向け。Shift_JIS)
-  rev: A
-  notes:
+  rev: A                     # 版
+  notes:                     # 注記 (一覧)
     - 指示なきC面取りは C0.5
     - バリ取りのこと
-parts:              # 工程2: 形状
-  - box: {name: base, size: [100, 50, 10], finish: Ra 1.6}
-  - hole: {target: base, diameter: 8, at: [20, 25], fit: H7}
-  - hole: {target: base, diameter: 8, at: [50, 25], fit: H7}
-  - cylinder: {name: boss, diameter: 20, height: 15, at: [80, 25, 10]}
+parts:              # 工程2: 形状 (上から順に作る)
+  - box: {name: base, size: [100, 50, 10], finish: Ra 1.6}              # 直方体: 名前 / 大きさ [幅, 奥行, 高さ] / 仕上げ (表面粗さ)
+  - hole: {target: base, diameter: 8, at: [20, 25], fit: H7}            # 穴: 対象の直方体 / 直径 / 位置 [x, y] / はめあい
+  - hole: {target: base, diameter: 8, at: [50, 25], fit: H7}            # 穴 (2 つ目)
+  - cylinder: {name: boss, diameter: 20, height: 15, at: [80, 25, 10]}  # 円柱: 名前 / 直径 / 高さ / 位置 [x, y, z]
 `,
   architecture: `# 建築: 6m x 4m の2室 (単位 mm)
 mode: 2d            # 工程2の表示: 2d (平面図) / 3d
-domain: architecture
+domain: architecture   # 分野: 建築
 project:            # 工程1: 案件情報
-  title: 小住宅 平面計画
-  drawing_no: AR-001
+  title: 小住宅 平面計画     # 図名
+  drawing_no: AR-001         # 図番
   material: 木造     # 構造
-  designer: 設計者A
-  drafter: 作図者A
-  date: 2026-11-25
-  due: 2026-12-10
-  paper: A3          # A4 / A3 / A2 / A1
-  scale: auto        # auto または 1:100 など
-  standard: JIS A 0150
-  rev: A
-  notes:
+  designer: 設計者A          # 設計者
+  drafter: 作図者A           # 作図者
+  date: 2026-11-25           # 作成日
+  due: 2026-12-10            # 納期
+  paper: A3          # 用紙: A4 / A3 / A2 / A1
+  scale: auto        # 尺度: auto または 1:100 など
+  standard: JIS A 0150       # 図面規格
+  rev: A                     # 版
+  notes:                     # 注記 (一覧)
     - 寸法は壁芯 (mm)
     - 壁厚 200、天井高 2400
 thickness: 200      # 壁厚 (既定 200)
 height: 2400        # 壁高さ (既定 2400)
 floor: true         # 3D / IFC で床を出力
 walls:              # 壁1〜4: 外壁 (南→東→北→西), 壁5: 間仕切り
-  - [[0, 0], [6000, 0], [6000, 4000], [0, 4000], [0, 0]]
-  - {from: [3000, 0], to: [3000, 4000]}
-doors:              # wall=壁番号, position=壁の始点からの距離
-  - {wall: 1, position: 1000, width: 900}
-  - {wall: 5, position: 1500, width: 800, swing: right}
-windows:
-  - {wall: 3, position: 300, width: 2400}
+  - [[0, 0], [6000, 0], [6000, 4000], [0, 4000], [0, 0]]    # 折れ線で書く外壁 (点を順に結ぶ。最後に始点へ戻して閉じる)
+  - {from: [3000, 0], to: [3000, 4000]}                     # 壁 1 本: 始点 / 終点
+doors:              # 戸: wall=壁番号, position=壁の始点からの距離
+  - {wall: 1, position: 1000, width: 900}                   # 壁 1 の 1000 の位置に幅 900 の戸
+  - {wall: 5, position: 1500, width: 800, swing: right}     # 開き方: right (右開き)
+windows:            # 窓: 項目は戸と同じ
+  - {wall: 3, position: 300, width: 2400}                   # 壁 3 に幅 2400 の窓
   - {wall: 3, position: 3300, width: 1800}
   - {wall: 2, position: 1200, width: 1600}
 rooms:              # 室名と位置 (面積・採光の確認に使います)
-  - {name: リビング, at: [1500, 2000]}
+  - {name: リビング, at: [1500, 2000]}                      # 室名 / 室の中の 1 点
   - {name: 洋室, at: [4500, 2000]}
 `,
   electrical: `# 電気回路: 電池 + 抵抗 + LED
 mode: 2d            # 電気回路は 2d のみ
-domain: electrical
-parts:              # at を省略すると左から順に並ぶ
-  - {id: V1, type: battery, value: 5V}
-  - {id: R1, type: resistor, value: 330}
-  - {id: D1, type: led, value: Red}
-wires:              # 部品ID.ピン名 (battery: + -, led: A K, 他: 1 2)
-  - [V1.+, R1.1]
-  - [R1.2, D1.A]
-  - [D1.K, V1.-]
+domain: electrical  # 分野: 電気回路
+parts:              # 部品の一覧。at を省略すると左から順に並ぶ
+  - {id: V1, type: battery, value: 5V}      # 記号 V1 / 種類: 電池 / 値
+  - {id: R1, type: resistor, value: 330}    # 記号 R1 / 種類: 抵抗 / 値 (Ω)
+  - {id: D1, type: led, value: Red}         # 記号 D1 / 種類: LED / 色
+wires:              # 配線: 部品ID.ピン名 (battery: + -, led: A K, 他: 1 2)
+  - [V1.+, R1.1]    # 電池の + → 抵抗の 1
+  - [R1.2, D1.A]    # 抵抗の 2 → LED のアノード
+  - [D1.K, V1.-]    # LED のカソード → 電池の -
 `,
 };
 const SAMPLE_ASM = `# 機械部品(組立): ベースプレートに位置決めピン2本を挿入 (単位 mm)
-mode: 3d
-domain: mechanical
-project:
-  title: ピン付きプレート組立
-  drawing_no: AS-001
-  designer: 設計者A
-  drafter: 作図者A
-  date: 2026-11-25
-  due: 2026-12-10
-  paper: A3
-  standard: JIS B 0001
-  general_tolerance: JIS B 0405 中級
-  finish: Ra 6.3
-  rev: A
-  notes:
+mode: 3d            # 工程2の表示
+domain: mechanical  # 分野: 機械部品
+project:            # 工程1: 案件情報
+  title: ピン付きプレート組立   # 図名
+  drawing_no: AS-001            # 図番
+  designer: 設計者A             # 設計者
+  drafter: 作図者A              # 作図者
+  date: 2026-11-25              # 作成日
+  due: 2026-12-10               # 納期
+  paper: A3                     # 用紙
+  standard: JIS B 0001          # 図面規格
+  general_tolerance: JIS B 0405 中級   # 普通公差
+  finish: Ra 6.3                # 指示のない面の表面粗さ
+  rev: A                        # 版
+  notes:                        # 注記 (一覧)
     - ピンは軽く圧入すること
 components:         # 部品定義 (品番は上から 1, 2, ...)
-  plate:
-    title: ベースプレート
-    material: SS400
-    parts:
-      - box: {name: body, size: [100, 50, 10], finish: Ra 1.6}
-      - hole: {target: body, diameter: 8, at: [20, 25], fit: H7}
+  plate:            # 部品のキー (assembly の part から参照する名前)
+    title: ベースプレート        # 品名
+    material: SS400              # 材質
+    parts:                       # この部品の形状
+      - box: {name: body, size: [100, 50, 10], finish: Ra 1.6}          # 直方体
+      - hole: {target: body, diameter: 8, at: [20, 25], fit: H7}        # 穴 (ピンが入る)
       - hole: {target: body, diameter: 8, at: [80, 25], fit: H7}
   pin:
-    title: 位置決めピン
-    material: S45C
+    title: 位置決めピン          # 品名
+    material: S45C               # 材質
     parts:
-      - cylinder: {name: shaft, diameter: 7.99, height: 20, tol: g6}
+      - cylinder: {name: shaft, diameter: 7.99, height: 20, tol: g6}    # 円柱: 直径 / 高さ / 軸の公差 (g6)
 assembly:           # 配置: id / part / at: [x, y, z] / rotate: 0|90|180|270 (Z軸まわり)
-  - {id: A1, part: plate}
-  - {id: A2, part: pin, at: [20, 25, -5]}
-  - {id: A3, part: pin, at: [80, 25, -5]}
+  - {id: A1, part: plate}                  # 記号 A1: ベースプレートを原点に置く
+  - {id: A2, part: pin, at: [20, 25, -5]}  # 記号 A2: ピンを 1 本目の穴の位置に置く
+  - {id: A3, part: pin, at: [80, 25, -5]}  # 記号 A3: ピンを 2 本目の穴の位置に置く
 sections:           # 断面図: ピンと穴の組み合わせ (部品ごとにハッチの向きが変わります)
-  - {plane: y, at: 25}
+  - {plane: y, at: 25}    # 断面の面: y = 25 で切る
 `;
 const SAMPLE_FEAT = `# 機械部品(形状): 角R・座ぐり・皿穴・止まり穴・面取り (単位 mm)
-mode: 3d
-domain: mechanical
-project:
-  title: 取付ブラケット
-  drawing_no: BK-001
-  material: A5052
-  designer: 設計者A
-  drafter: 作図者A
-  date: 2026-11-25
-  due: 2026-12-10
-  paper: A3
-  standard: JIS B 0001
-  general_tolerance: JIS B 0405 中級
-  finish: Ra 6.3
-  rev: A
-  notes:
+mode: 3d            # 工程2の表示
+domain: mechanical  # 分野: 機械部品
+project:            # 工程1: 案件情報
+  title: 取付ブラケット     # 図名
+  drawing_no: BK-001        # 図番
+  material: A5052           # 材質
+  designer: 設計者A         # 設計者
+  drafter: 作図者A          # 作図者
+  date: 2026-11-25          # 作成日
+  due: 2026-12-10           # 納期
+  paper: A3                 # 用紙
+  standard: JIS B 0001      # 図面規格
+  general_tolerance: JIS B 0405 中級   # 普通公差
+  finish: Ra 6.3            # 指示のない面の表面粗さ
+  rev: A                    # 版
+  notes:                    # 注記 (一覧)
     - 指示なきC面取りは C0.5
     - 角R は 4 箇所とも同寸
-parts:
-  - box: {name: plate, size: [120, 60, 12], corner_radius: 6, finish: Ra 1.6}     # 角R (フィレット)
-  - hole: {target: plate, diameter: 6.6, at: [14, 14], cbore_d: 11, cbore_depth: 6.5}     # 座ぐり
-  - hole: {target: plate, diameter: 6.6, at: [106, 14], cbore_d: 11, cbore_depth: 6.5}
-  - hole: {target: plate, diameter: 5.5, at: [14, 46], csk_d: 10.4, csk_angle: 90}        # 皿穴
-  - hole: {target: plate, diameter: 5.5, at: [106, 46], csk_d: 10.4, csk_angle: 90}
-  - hole: {target: plate, diameter: 8, at: [45, 30], depth: 8, fit: H7}                   # 止まり穴
-  - cylinder: {name: boss, diameter: 20, height: 22, at: [80, 30, 12], chamfer: 2}        # 端面の面取り
-  - cylinder: {name: knob, diameter: 10, height: 14, at: [60, 30, 12], fillet: 2.5}       # 端面のフィレット
+parts:              # 工程2: 形状
+  - box: {name: plate, size: [120, 60, 12], corner_radius: 6, finish: Ra 1.6}     # 直方体: 角R (フィレット) 6
+  - hole: {target: plate, diameter: 6.6, at: [14, 14], cbore_d: 11, cbore_depth: 6.5}     # 座ぐり: 座ぐり径 11 / 座ぐり深さ 6.5
+  - hole: {target: plate, diameter: 6.6, at: [106, 14], cbore_d: 11, cbore_depth: 6.5}    # 座ぐり (2 つ目)
+  - hole: {target: plate, diameter: 5.5, at: [14, 46], csk_d: 10.4, csk_angle: 90}        # 皿穴: 皿径 10.4 / 皿角度 90
+  - hole: {target: plate, diameter: 5.5, at: [106, 46], csk_d: 10.4, csk_angle: 90}       # 皿穴 (2 つ目)
+  - hole: {target: plate, diameter: 8, at: [45, 30], depth: 8, fit: H7}                   # 止まり穴: 深さ 8 / はめあい H7
+  - cylinder: {name: boss, diameter: 20, height: 22, at: [80, 30, 12], chamfer: 2}        # 円柱: 端面の面取り C2
+  - cylinder: {name: knob, diameter: 10, height: 14, at: [60, 30, 12], fillet: 2.5}       # 円柱: 端面のフィレット R2.5
 sections:           # 断面図: y=14 (座ぐり穴を通る) と y=30 (止まり穴・ボスを通る)
-  - {plane: y, at: 14}
-  - {plane: y, at: 30}
+  - {plane: y, at: 14}    # 断面の面: y = 14
+  - {plane: y, at: 30}    # 断面の面: y = 30
 `;
 const SAMPLE_HOLES = `# 機械部品(穴): ねじ穴・斜め穴・長穴 (単位 mm)
-mode: 3d
-domain: mechanical
-project:
-  title: 取付プレート
-  drawing_no: HP-001
-  material: SS400
-  designer: 設計者A
-  drafter: 作図者A
-  date: 2026-11-25
-  due: 2026-12-10
-  paper: A3
-  standard: JIS B 0001
-  general_tolerance: JIS B 0405 中級
-  finish: Ra 6.3
-  rev: A
-  notes:
+mode: 3d            # 工程2の表示
+domain: mechanical  # 分野: 機械部品
+project:            # 工程1: 案件情報
+  title: 取付プレート       # 図名
+  drawing_no: HP-001        # 図番
+  material: SS400           # 材質
+  designer: 設計者A         # 設計者
+  drafter: 作図者A          # 作図者
+  date: 2026-11-25          # 作成日
+  due: 2026-12-10           # 納期
+  paper: A3                 # 用紙
+  standard: JIS B 0001      # 図面規格
+  general_tolerance: JIS B 0405 中級   # 普通公差
+  finish: Ra 6.3            # 指示のない面の表面粗さ
+  rev: A                    # 版
+  notes:                    # 注記 (一覧)
     - ねじは並目ねじ。下穴は表の値
-parts:
-  - box: {name: plate, size: [100, 60, 14], finish: Ra 1.6}
+parts:              # 工程2: 形状
+  - box: {name: plate, size: [100, 60, 14], finish: Ra 1.6}                          # 直方体
   - hole: {target: plate, thread: M6, at: [15, 15]}                                   # ねじ穴 (貫通・下穴は自動)
-  - hole: {target: plate, thread: M8, thread_depth: 8, depth: 13, at: [15, 45]}      # ねじ穴 (止まり)
-  - hole: {target: plate, diameter: 6, at: [50, 15], tilt: 30, tilt_dir: '+x', fit: H8}   # 斜め穴
-  - hole: {target: plate, diameter: 5, at: [50, 45], tilt: 20, tilt_dir: '+y'}
-  - slot: {target: plate, width: 8, length: 28, at: [78, 30], dir: y}                 # 長穴
+  - hole: {target: plate, thread: M8, thread_depth: 8, depth: 13, at: [15, 45]}      # ねじ穴 (止まり): ねじ深さ 8 / 穴の深さ 13
+  - hole: {target: plate, diameter: 6, at: [50, 15], tilt: 30, tilt_dir: '+x', fit: H8}   # 斜め穴: 傾き 30 度 / 傾く向き +x
+  - hole: {target: plate, diameter: 5, at: [50, 45], tilt: 20, tilt_dir: '+y'}            # 斜め穴 (2 つ目)
+  - slot: {target: plate, width: 8, length: 28, at: [78, 30], dir: y}                 # 長穴: 幅 8 / 長さ 28 / 長手の向き y
 sections:           # y=15 (ねじ穴と斜め穴を通る) / x=78 (長穴を長手方向に切る)
-  - {plane: y, at: 15}
-  - {plane: x, at: 78}
+  - {plane: y, at: 15}    # 断面の面: y = 15
+  - {plane: x, at: 78}    # 断面の面: x = 78
+`;
+const SAMPLE_SK = `# 機械部品(スケッチ): スケッチを押し出して板を作り、穴・面取り・長穴を足す (単位 mm)
+mode: 3d            # 工程2の表示
+domain: mechanical  # 分野: 機械部品
+project:            # 工程1: 案件情報
+  title: スケッチ形式の板   # 図名
+  drawing_no: SK-001        # 図番
+  material: SS400           # 材質
+  designer: 設計者A         # 設計者
+  drafter: 作図者A          # 作図者
+  date: 2026-11-25          # 作成日
+  due: 2026-12-10           # 納期
+  paper: A3                 # 用紙
+  standard: JIS B 0001      # 図面規格
+  rev: A                    # 版
+features:           # parts: の代わりに書く作り方の一覧 (上から順に作る)
+  - sketch: {id: base, plane: XY, at: 0, origin: [0, 0], rect: [80, 50], corner_radius: 5}   # スケッチ: 識別名 / 平面 XY / 位置 0 / 原点 / 長方形 [幅, 奥行] / 角R 5
+  - extrude: {id: body, sketch: base, depth: 12}                    # 押し出し: スケッチ base を +z へ 12
+  - hole: {on: body.top, at: [15, 15], diameter: 6.6, cbore_d: 11, cbore_depth: 6.5}   # 穴: 面 (body の上面) / 位置 / 直径 / 座ぐり径 / 座ぐり深さ
+  - chamfer: {edges: {of: top}, distance: 0.5}                      # 面取り: 辺 (上面の辺) / 距離 0.5
+  - cut: {sketch: {plane: XY, at: top, origin: [40, 25], slot: {width: 8, length: 28}}, direction: down, through: true}   # 切り取り: 上面に長穴 (幅 8 / 長さ 28) を貫通で
 `;
 const HELP = {
   mechanical: `project:  title / drawing_no / material / designer / drafter / date / due
@@ -413,6 +434,7 @@ function setTabs() {
   $('load-asm').hidden = curDomain !== 'mechanical';
   $('load-feat').hidden = curDomain !== 'mechanical';
   $('load-holes').hidden = curDomain !== 'mechanical';
+  $('load-sk').hidden = curDomain !== 'mechanical';
   $('mode-group').hidden = flow && step !== 2;
   stepsEl.querySelectorAll('[data-step]').forEach((b) => {
     const n = +b.dataset.step, st = stepStatus(n);
@@ -784,6 +806,9 @@ $('load-holes').addEventListener('click', () => {
 $('load-feat').addEventListener('click', () => {
   texts[slot] = ed.value; slot = 'mechanical'; ed.value = SAMPLE_FEAT; dwgIdx = 0; fitNext = true; flash = ''; run();
 });
+$('load-sk').addEventListener('click', () => {
+  texts[slot] = ed.value; slot = 'mechanical'; ed.value = SAMPLE_SK; dwgIdx = 0; fitNext = true; flash = ''; run();
+});
 $('load-asm').addEventListener('click', () => {
   texts[slot] = ed.value; slot = 'mechanical'; ed.value = SAMPLE_ASM; dwgIdx = 0; fitNext = true; flash = ''; run();
 });
@@ -964,5 +989,5 @@ window.__cad = {
   // 干渉の計算が終わるまで待つ (テスト用)
   settled: async () => { for (let i = 0; i < 2000 && wf && ((wf.interference && wf.interference.state === 'pending') || (wf.drawings && wf.drawings.some((x) => x.d.state === 'pending'))); i++) await new Promise((r) => setTimeout(r, 30)); }, kernelModelOf, get cur() { return cur; }, get wf() { return wf; }, store, toDXF, toDXFText, dxfUnencodable, dxfSjisText, DXF_FORMATS, toSTL, makeZip, sheetSVG,
   parseMech, holeSteps, parseFeatures, expandMech, expandedText, featureParts, FACE_NAMES, solidsOf, buildDrawing, sectionFor, buildSectionDrawing, collinearReduce, parseSections, build3dMech, conformPolys, buildScene, buildWorkflow, stepHeader, toIFC, jsyaml,
-  samples: { single: SAMPLES.mechanical, assembly: SAMPLE_ASM, shape: SAMPLE_FEAT, holes: SAMPLE_HOLES, arch: SAMPLES.architecture },
+  samples: { single: SAMPLES.mechanical, assembly: SAMPLE_ASM, shape: SAMPLE_FEAT, holes: SAMPLE_HOLES, sketch: SAMPLE_SK, arch: SAMPLES.architecture },
 };
