@@ -1,6 +1,6 @@
 // N-3: 命令による YAML の書き換え (cyRun / cmdSession)。 ブラウザなしの純粋な関数のテスト。
 //  - 命令ごとのゴールデン (元の YAML + 命令 → 期待する YAML と応答)
-//  - 空の欄から命令だけで、固定ファイル (標準サンプルから円柱と案件を除いたもの) を、同じハッシュで再現する
+//  - 空の欄から命令だけで、標準サンプルの parts: を、同じハッシュで再現する (案件・表示は命令の範囲外)
 //  - 読めない文・聞き返し・断る場合は、YAML を 1 文字も変えない
 //  - N 回の命令 → N 回の取り消しで元と同一、N 回のやり直しで取り消し前と同一。 直接直したあとの取り消しは断る
 //  - 触らない行・コメントは変えない。 書き換えたあと、変えた項目以外の読み取り結果は同じ
@@ -14,7 +14,6 @@ const A = ctx;
 const errs = [];
 const check = (name, ok, info = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${info ? ' ' + info : ''}`); if (!ok) errs.push(name); };
 const uiSrc = rd('ui.js'), SAMPLE = new Function('return `' + /mechanical: `([\s\S]*?)`,\n  architecture/.exec(uiSrc)[1].replace(/\\/g, '\\\\').replace(/\$\{/g, '\\${') + '`')();
-const FIXED = fs.readFileSync(path.resolve(__dirname, 'golden/cmd-standard-nocyl.yaml'), 'utf8');
 const run = (text, cmds, c) => { // 命令を順に当てる。 失敗した命令があれば、そこで止めて返す
   const S = A.cmdSession(); let t = text, last = null;
   for (const cmd of [].concat(cmds)) { last = A.cmdExec(S, t, cmd); if (!last.ok) return { S, text: t, last, failed: cmd }; t = last.text; }
@@ -57,12 +56,14 @@ for (const [name, cmds, exp, msg] of G) {
   check(`ゴールデン: ${name}`, r.last.ok && r.text === exp && r.last.message === msg, r.last.ok && r.text === exp ? '' : J({ failed: r.failed, msg: r.last.message, text: r.text }));
 }
 
-/* ---- 2. 空の欄から、固定ファイルを同じハッシュで再現 ---- */
+/* ---- 2. 空の欄から、標準サンプルを同じハッシュで再現 (N-6 で、固定ファイルから切り替え。 円柱が範囲に入ったため) ----
+ *   標準サンプルのうち、案件 (project:) と表示 (mode:) は命令の範囲外。 それ以外 (parts:) を、命令だけで作る */
 {
-  const r = run('', ['板 名前 base 大きさ 100×50×10 仕上げ「Ra 1.6」', '穴 直径8 x=20 y=25 H7', '穴 直径8 x=50 y=25 H7']);
-  check('空の欄: 命令だけで固定ファイルと同じ YAML', r.text === FIXED, J(r.text));
+  const r = run('', ['板 名前 base 大きさ 100×50×10 仕上げ「Ra 1.6」', '穴 直径8 x=20 y=25 H7', '穴 直径8 x=50 y=25 H7', '円柱 名前 boss 直径20 高さ15 x=80 y=25 z=10']);
   const h = (t) => A.hashSpec(A.loadSpec(t));
-  check('空の欄: ハッシュが固定ファイルと同じ', r.text === FIXED && h(r.text) === h(FIXED));
+  const want = A.loadSpec(SAMPLE); delete want.project; delete want.mode;
+  check('空の欄: 命令だけで、標準サンプルの parts: と同じハッシュ (案件・表示を除く)', r.last.ok && A.hashSpec(want) === h(r.text), J(r.text));
+  check('空の欄: 標準サンプルの parts: の行と、コメントを除いて 1 字も違わない', (() => { const lines = SAMPLE.split('\n'), i = lines.findIndex((l) => /^parts:/.test(l)); const sp = lines.slice(i + 1).filter((l) => l.trim()).map((l) => l.replace(/\s+#.*$/, '').trimEnd()); const rl = r.text.split('\n').slice(r.text.split('\n').findIndex((l) => /^parts:/.test(l)) + 1).filter((l) => l.trim()); return J(sp) === J(rl); })(), J(r.text));
   const c = run('# メモ\n\n', ['板 名前 base 大きさ 100×50×10']);
   check('空の欄 (コメントと空行だけ) は空と同じ扱い。 コメントは残る', c.text === '# メモ\n\ndomain: mechanical\nparts:\n  - box: {name: base, size: [100, 50, 10]}\n', J(c.text));
   const m = run('domain: mechanical\n', ['板 大きさ 10×10×1']);

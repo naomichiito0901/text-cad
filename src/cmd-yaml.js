@@ -7,13 +7,15 @@
  * ===================================================================== */
 const CY_ORDER = {
   box: ['name', 'size', 'at', 'finish', 'corner_radius', 'chamfer', 'chamfer_bottom'],
+  cylinder: ['name', 'diameter', 'height', 'at', 'tol', 'finish', 'chamfer', 'chamfer_bottom', 'fillet', 'fillet_bottom'],
   hole: ['target', 'diameter', 'thread', 'thread_depth', 'at', 'fit', 'tol', 'depth', 'cbore_d', 'cbore_depth', 'csk_d', 'csk_angle', 'tilt', 'tilt_dir'],
   slot: ['target', 'width', 'length', 'at', 'dir'],
 };
-const CY_LEN = { 'box.size': 3, 'box.at': 3, 'hole.at': 2, 'slot.at': 2 };
-const CY_KIND_JA = { box: '板', hole: '穴', slot: '長穴' };
+const CY_LEN = { 'box.size': 3, 'box.at': 3, 'cylinder.at': 3, 'hole.at': 2, 'slot.at': 2 };
+const CY_KIND_JA = { box: '板', cylinder: '円柱', hole: '穴', slot: '長穴' };
+const cyKinds = () => { const o = {}; Object.keys(CMD_TABLES).forEach((k) => { o[k] = []; }); return o; };
 const CY_MISSING = { // 足りないときの案内 (例つき)
-  size: ['大きさ', '大きさ100×50×10'], diameter: ['直径 (またはねじ)', '直径8'], at: ['位置 (x・y)', 'x=20 y=25'], width: ['幅', '幅8'], length: ['長さ', '長さ28'], target: ['どの板か', '板 base'],
+  size: ['大きさ', '大きさ100×50×10'], diameter: ['直径 (またはねじ)', '直径8'], at: ['位置 (x・y)', 'x=20 y=25'], width: ['幅', '幅8'], length: ['長さ', '長さ28'], target: ['どの板か', '板 base'], cyl_d: ['直径', '直径20'], height: ['高さ', '高さ15'],
 };
 const cyFmt = (n) => { const r = Math.round(n * 1e9) / 1e9; return String(Object.is(r, -0) ? 0 : r); };
 const cyRaw = (v) => (Array.isArray(v) ? `[${v.map(cyFmt).join(', ')}]` : typeof v === 'number' ? cyFmt(v) : String(v));
@@ -84,7 +86,7 @@ const cyIndent = (t) => t.length - t.trimStart().length;
 const cyBlank = (t) => !t.trim() || /^\s*#/.test(t);
 function cyDoc(text) {
   const lines = text.split('\n'), cr = /\r\n/.test(text);
-  if (lines.every((l) => cyBlank(l.replace(/\r$/, '')))) return { empty: true, lines, cr, items: [], byKind: { box: [], hole: [], slot: [] }, partsLine: -1 };
+  if (lines.every((l) => cyBlank(l.replace(/\r$/, '')))) return { empty: true, lines, cr, items: [], byKind: cyKinds(), partsLine: -1 };
   let spec;
   try { spec = jsyaml.load(text); } catch (e) { return { err: `YAML に書式エラーがあるため、命令は受け付けられません${e.mark ? ` (${e.mark.line + 1} 行目)` : ''}。 YAML の欄で直してください` }; }
   if (!isObj(spec)) return { err: 'YAML の最上位が「項目: 値」の形ではないため、命令では変更できません。 YAML を直接直してください' };
@@ -93,7 +95,7 @@ function cyDoc(text) {
   const lk = nameLookup('mech_top', true), tops = {};
   for (const k of Object.keys(spec)) { const en = lk.en(k) !== null ? lk.en(k) : lk.fromJa(k); if (en !== null) { if (tops[en] !== undefined) return { err: `「${tops[en]}」と「${k}」が重なっています。 YAML を直接直してください` }; tops[en] = k; } }
   if (tops.features || tops.components || tops.assembly) return { err: 'features: / components: / assembly: の書き方の YAML は、まだ命令では変更できません。 parts: の書き方だけが対象です' };
-  const doc = { lines, cr, items: [], byKind: { box: [], hole: [], slot: [] }, spec, partsLine: -1 };
+  const doc = { lines, cr, items: [], byKind: cyKinds(), spec, partsLine: -1 };
   if (!tops.parts) { doc.lastEnd = -1; return doc; }
   const re = new RegExp(`^${tops.parts.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[ \\t]*:[ \\t]*(#.*)?$`);
   doc.partsLine = lines.findIndex((l) => re.test(l.replace(/\r$/, '')));
@@ -121,8 +123,12 @@ function cyDoc(text) {
   return doc;
 }
 const cyEntry = (it, key) => (it.scan && !it.scan.bad ? it.scan.entries.find((e) => cyKeyEn(it.kind, e.key) === key) : null);
-const cyBoxName = (it) => { const e = cyEntry(it, 'name'); return e ? String(cyVal(e)) : `box${it.pi + 1}`; };
-const cyLabel = (it) => (it.kind === 'box' ? `板 ${cyBoxName(it)}` : `${CY_KIND_JA[it.kind]}${it.n}`);
+/* 板・円柱の識別名。 書いてなければ、parts の中の順番 (box + 順 / cylinder + 順) で決まる (core.js と同じ) */
+const cyBoxName = (it) => { const e = cyEntry(it, 'name'); return e ? String(cyVal(e)) : `${it.kind}${it.pi + 1}`; };
+const cyIsSolid = (kind) => kind === 'box' || kind === 'cylinder';
+const cySolid = (it) => cyIsSolid(it.kind);
+const cyLabel = (it) => (cySolid(it) ? `${CY_KIND_JA[it.kind]} ${cyBoxName(it)}` : `${CY_KIND_JA[it.kind]}${it.n}`);
+const cyNameTaken = (doc, name, except) => doc.items.some((x) => cySolid(x) && x !== except && cyBoxName(x) === name); // 板・円柱の識別名は、どちらの種類とも重ならない
 const cyLineText = (doc, it) => doc.lines[it.line].replace(/\r$/, '');
 function cyResolveLast(doc, last) {
   if (!last || doc.empty) return null;
@@ -133,7 +139,8 @@ function cyResolveLast(doc, last) {
   return all.length === 1 ? all[0] : null;
 }
 const cyMakeLast = (doc, it) => ({ kind: it.kind, line: it.line, text: cyLineText(doc, it) });
-function cyBoxOfItem(doc, it) { // 穴・長穴が指す板の名前
+function cyBoxOfItem(doc, it) { // 穴・長穴が指す板の名前 (円柱は板ではないので undefined = 「直前の板」を変えない)
+  if (it.kind === 'cylinder') return undefined;
   if (it.kind === 'box') return cyBoxName(it);
   const e = cyEntry(it, 'target'); return e ? String(cyVal(e)) : null;
 }
@@ -226,8 +233,8 @@ const cyChangeText = (kind, changes) => changes.map((c) => `${cyJaName(kind, c.k
 
 /* 順番が変わると、名前のない板 (box + 順番) の名前が変わる。 その前に、断る */
 function cyShiftGuard(doc, pi) {
-  const bad = doc.byKind.box.filter((b) => b.pi > pi && !cyEntry(b, 'name'));
-  return bad.length ? cyRefuse('SHIFT', `後ろに名前のない板 (${bad.map(cyBoxName).join('・')}) があり、項目の順が変わると、その名前が変わってしまいます。 先に「名前」を付けてください (例: 板 ${cyBoxName(bad[0])} 名前 plate)`) : null;
+  const bad = doc.items.filter((b) => cySolid(b) && b.pi > pi && !cyEntry(b, 'name'));
+  return bad.length ? cyRefuse('SHIFT', `後ろに名前のない${bad.some((b) => b.kind === 'cylinder') ? '板・円柱' : '板'} (${bad.map(cyBoxName).join('・')}) があり、項目の順が変わると、その名前が変わってしまいます。 先に「名前」を付けてください (例: ${CY_KIND_JA[bad[0].kind]} ${cyBoxName(bad[0])} 名前 plate)`) : null;
 }
 function cyRefs(doc, name) { return doc.items.filter((x) => (x.kind === 'hole' || x.kind === 'slot') && cyBoxOfItem(doc, x) === name); }
 const cySplice = (doc, at, del, add) => { const ls = doc.lines.slice(); ls.splice(at, del, ...add.map((s) => s + (doc.cr ? '\r' : ''))); return ls.join('\n'); };
@@ -246,7 +253,8 @@ function cyRun(text, cmdText, ctx) {
   const doc = cyDoc(text);
   if (doc.err) return cyRefuse('YAML', doc.err);
   const lastItem = cyResolveLast(doc, ctx.last);
-  const cmd = parseCommand(cmdText, { lastKind: lastItem ? lastItem.kind : null });
+  const nameKinds = {}; doc.items.forEach((x) => { if (cySolid(x) && !(cyBoxName(x) in nameKinds)) nameKinds[cyBoxName(x)] = x.kind; });
+  const cmd = parseCommand(cmdText, { lastKind: lastItem ? lastItem.kind : null, nameKinds });
   if (!cmd.ok) { const h = cmdHint(cmd); return { ok: false, code: h.code, message: h.message }; }
   const { verb, target, specs } = cmd, kind = target.kind;
   const done = (newText, message, touchedLine, lastBox, lastKeep) => {
@@ -270,18 +278,19 @@ function cyRun(text, cmdText, ctx) {
     }
     const missing = [];
     if (kind === 'box' && !vals.size) missing.push('size');
+    if (kind === 'cylinder') { if (vals.diameter === undefined) missing.push('cyl_d'); if (vals.height === undefined) missing.push('height'); }
     if (kind === 'hole' && vals.diameter === undefined && vals.thread === undefined) missing.push('diameter');
     if (kind === 'slot') { if (vals.width === undefined) missing.push('width'); if (vals.length === undefined) missing.push('length'); }
     if ((kind === 'hole' || kind === 'slot') && !vals.at) missing.push('at');
-    if (kind === 'box' && vals.name === undefined) { let k = doc.items.length + 1; const names = new Set(doc.byKind.box.map(cyBoxName)); while (names.has(`box${k}`)) k++; vals.name = `box${k}`; }
-    if (kind === 'box' && doc.byKind.box.some((b) => cyBoxName(b) === vals.name)) return cyRefuse('DUP', `「${vals.name}」という名前の板は、すでにあります`);
-    if (kind !== 'box' && vals.target === undefined) {
+    if (cyIsSolid(kind) && vals.name === undefined) { let k = doc.items.length + 1; while (cyNameTaken(doc, `${kind}${k}`)) k++; vals.name = `${kind}${k}`; }
+    if (cyIsSolid(kind) && cyNameTaken(doc, String(vals.name))) return cyRefuse('DUP', `「${vals.name}」という名前の${CY_KIND_JA[doc.items.find((x) => cySolid(x) && cyBoxName(x) === String(vals.name)).kind]}は、すでにあります`);
+    if (!cyIsSolid(kind) && vals.target === undefined) {
       const boxes = doc.byKind.box, lb = ctx.lastBox && boxes.find((b) => cyBoxName(b) === ctx.lastBox);
       if (lb) vals.target = cyBoxName(lb);
       else if (boxes.length === 1) vals.target = cyBoxName(boxes[0]);
       else if (!boxes.length) return cyRefuse('NO_BOX', `先に板を追加してください (例: 板 大きさ100×50×10)。 YAML は変えていません`);
       else missing.push('target');
-    } else if (kind !== 'box') {
+    } else if (!cyIsSolid(kind)) {
       const t = String(vals.target), boxes = doc.byKind.box;
       if (/^\d+$/.test(t)) { const b = boxes[parseInt(t, 10) - 1]; if (!b) return cyRefuse('INDEX', `板${t} はありません (板は ${boxes.length} 個です)`); vals.target = cyBoxName(b); }
       else if (!boxes.some((b) => cyBoxName(b) === t)) return cyRefuse('NO_BOX', `「${t}」という板はありません`);
@@ -314,18 +323,24 @@ function cyRun(text, cmdText, ctx) {
     const it = nd.items.find((x) => x.line === line);
     let desc;
     if (kind === 'box') desc = `板 ${vals.name} (${vals.size.map(cyFmt).join('×')}) を追加しました`;
+    else if (kind === 'cylinder') desc = `円柱 ${vals.name} (直径${cyFmt(vals.diameter)}×高さ${cyFmt(vals.height)}) を追加しました`;
     else {
       const bits = [`板 ${vals.target}:`, CY_ORDER[kind].filter((k) => k !== 'target' && vals[k] !== undefined).map((k) => (k === 'at' ? `位置 ${vals.at.map(cyFmt).join('・')}` : k === 'fit' || k === 'thread' ? vals[k] : `${cyJaName(kind, k)}${cyShow(vals[k])}`)).join(', ')];
       desc = `${cyLabel(it)} (${bits.join(' ')}) を追加しました`;
     }
-    return done(newText, desc, line, kind === 'box' ? vals.name : vals.target);
+    return done(newText, desc, line, kind === 'box' ? vals.name : kind === 'cylinder' ? undefined : vals.target);
   }
 
   /* ---------- 以降は、今ある項目が対象 ---------- */
   let it;
   if (target.last) it = lastItem;
   else if (target.index) { it = doc.byKind[kind][target.index - 1]; if (!it) return cyRefuse('INDEX', `${CY_KIND_JA[kind]}${target.index} はありません (${CY_KIND_JA[kind]}は ${doc.byKind[kind].length} 個です)`); }
-  else { it = doc.byKind.box.find((b) => cyBoxName(b) === target.name); if (!it) return cyRefuse('NO_TARGET', `「${target.name}」という板はありません (板は ${doc.byKind.box.map(cyBoxName).join('・') || 'まだありません'})`); }
+  else {
+    const hits = doc.items.filter((x) => cySolid(x) && cyBoxName(x) === target.name);
+    if (hits.length > 1) return cyRefuse('AMBIGUOUS', `「${target.name}」は、${hits.map(cyLabel).join('・')} のどちらにも使われています。 番号 (板1・円柱1) で指してください`);
+    it = hits[0];
+    if (!it) { const all = doc.items.filter(cySolid); return cyRefuse('NO_TARGET', `「${target.name}」という板・円柱はありません (${all.map(cyLabel).join('・') || 'まだありません'})`); }
+  }
   const lab = cyLabel(it), lastBox = cyBoxOfItem(doc, it);
   const refuseUnsafe = () => cyRefuse('UNSAFE', `この項目 (${lab}、${it.line + 1} 行目) は命令では変更できません。 YAML を直接直してください (${it.scan.bad || '読めない形です'})`);
 
@@ -334,7 +349,7 @@ function cyRun(text, cmdText, ctx) {
     if (it.kind === 'box') { const r = cyRefs(doc, cyBoxName(it)); if (r.length) return cyRefuse('REF', `${lab} は ${r.slice(0, 3).map(cyLabel).join('・')}${r.length > 3 ? ' など' : ''} が使っています。 先にそちらを削除してください`); }
     const g = cyShiftGuard(doc, it.pi); if (g) return g;
     const later = doc.byKind[kind].filter((x) => x.n > it.n);
-    const note = later.length && kind !== 'box' ? ` (${later.slice(0, 3).map((x) => `${CY_KIND_JA[kind]}${x.n} は ${CY_KIND_JA[kind]}${x.n - 1}`).join('、')}${later.length > 3 ? ' ほか' : ''} になりました)` : '';
+    const note = later.length && !cyIsSolid(kind) ? ` (${later.slice(0, 3).map((x) => `${CY_KIND_JA[kind]}${x.n} は ${CY_KIND_JA[kind]}${x.n - 1}`).join('、')}${later.length > 3 ? ' ほか' : ''} になりました)` : '';
     const keep = lastItem && lastItem !== it ? Object.assign({}, ctx.last, { line: lastItem.line > it.line ? lastItem.line - 1 : lastItem.line }) : null; // 「直前の対象」は、番号ではなく項目そのものを指し続ける
     return done(cySplice(doc, it.line, 1, []), `${lab} を削除しました${note}`, null, it.kind === 'box' && ctx.lastBox === cyBoxName(it) ? null : undefined, keep);
   }
@@ -346,29 +361,30 @@ function cyRun(text, cmdText, ctx) {
     const g = cyShiftGuard(doc, it.pi); if (g) return g;
     let copy = curLine.replace(/\r$/, '').slice(0, it.scan.close + 1);
     const sp2 = specs.slice();
-    if (it.kind === 'box' && !sp2.some((x) => x.key === 'name')) {
-      const names = new Set(doc.byKind.box.map(cyBoxName)); let nm = `${cyBoxName(it)}2`, k = 2; while (names.has(nm)) nm = `${cyBoxName(it)}${++k}`;
+    if (cySolid(it) && !sp2.some((x) => x.key === 'name')) {
+      let nm = `${cyBoxName(it)}2`, k = 2; while (cyNameTaken(doc, nm)) nm = `${cyBoxName(it)}${++k}`;
       sp2.push({ key: 'name', op: 'set', value: nm });
     }
     const r = cyApplySpecs(doc, it, copy, sp2, cmd); if (r.err) return r.err;
     copy = r.line;
-    if (it.kind === 'box' && doc.byKind.box.some((b) => cyBoxName(b) === String(cyVal(cyScan(copy).entries.find((e) => cyKeyEn('box', e.key) === 'name'))))) return cyRefuse('DUP', 'その名前の板は、すでにあります');
+    if (cySolid(it) && cyNameTaken(doc, String(cyVal(cyScan(copy).entries.find((e) => cyKeyEn(it.kind, e.key) === 'name'))))) return cyRefuse('DUP', `その名前の${CY_KIND_JA[it.kind]}は、すでにあります`);
     const newText = cySplice(doc, it.line + 1, 0, [copy]);
     const nd = cyDoc(newText); if (nd.err) return cyRefuse('INTERNAL', `書き換えた結果を読み直せませんでした (${nd.err})。 YAML は変えていません`);
     const ni = nd.items.find((x) => x.line === it.line + 1), at = cyEntry(ni, 'at');
-    const extra = it.kind === 'box' ? `名前 ${cyBoxName(ni)}` : `位置 ${at ? cyVal(at).map(cyFmt).join('・') : '-'}`;
+    const extra = cySolid(it) ? `名前 ${cyBoxName(ni)}` : `位置 ${at ? cyVal(at).map(cyFmt).join('・') : '-'}`;
     return done(newText, `${lab} を複製して ${cyLabel(ni)} を追加しました (${extra})`, it.line + 1, cyBoxOfItem(nd, ni));
   }
 
   // 変更 / 移動 / 削除 (指定つき = 項目を消す)
-  if (verb === '変更' && it.kind === 'box') {
+  if (verb === '変更' && cySolid(it)) {
     const nm = real.find((x) => x.key === 'name' && x.op === 'set');
-    if (nm) { const r = cyRefs(doc, cyBoxName(it)); if (r.length && nm.value !== cyBoxName(it)) return cyRefuse('REF', `${lab} は ${r.slice(0, 3).map(cyLabel).join('・')}${r.length > 3 ? ' など' : ''} が名前で使っています。 名前は変えられません (先に参照を直してください)`); }
+    if (nm && nm.value !== cyBoxName(it) && cyNameTaken(doc, String(nm.value), it)) return cyRefuse('DUP', `「${nm.value}」という名前は、すでに使われています`);
+    if (nm && it.kind === 'box') { const r = cyRefs(doc, cyBoxName(it)); if (r.length && nm.value !== cyBoxName(it)) return cyRefuse('REF', `${lab} は ${r.slice(0, 3).map(cyLabel).join('・')}${r.length > 3 ? ' など' : ''} が名前で使っています。 名前は変えられません (先に参照を直してください)`); }
   }
   const r = cyApplySpecs(doc, it, curLine, specs, cmd); if (r.err) return r.err;
-  const nameOf = (ln) => { const sc = cyScan(ln), e = sc.bad ? null : sc.entries.find((x) => cyKeyEn('box', x.key) === 'name'); return e ? String(cyVal(e)) : null; };
-  const lastB = it.kind === 'box' ? (nameOf(r.line) || cyBoxName(it)) : lastBox;
-  if (r.line === curLine && !r.clears.length) return { ok: true, text, message: `${lab} は、すでにその値です (変更なし)`, ctx: { last: cyMakeLast(doc, it), lastBox: lastB } };
+  const nameOf = (ln) => { const sc = cyScan(ln), e = sc.bad ? null : sc.entries.find((x) => cyKeyEn(it.kind, x.key) === 'name'); return e ? String(cyVal(e)) : null; };
+  const lastB = it.kind === 'box' ? (nameOf(r.line) || cyBoxName(it)) : lastBox; // 円柱・穴・長穴: 円柱は undefined (直前の板を変えない)
+  if (r.line === curLine && !r.clears.length) return { ok: true, text, message: `${lab} は、すでにその値です (変更なし)`, ctx: { last: cyMakeLast(doc, it), lastBox: lastB === undefined ? (ctx.lastBox || null) : lastB } };
   const newText = cySplice(doc, it.line, 1, [r.line.replace(/\r$/, '')]);
   const sets = r.changes.length ? cyChangeText(it.kind, r.changes) : '';
   let msg;
@@ -389,8 +405,8 @@ function cmdPush(S, cmd, msg, ok) { S.hist.push({ cmd, msg, ok }); if (S.hist.le
 function cmdAnswer(S, cmdText) {
   const p = S.pending, ans = cmdNormalize(cmdText), first = ans.split(' ')[0];
   if (!p) return { cmd: cmdText };
-  if (p.target && ans.split(' ').length === 1 && !/^(板|直方体|長穴|穴)\d*$/.test(first) && !CMD_VERBS.includes(first) && !/^(はい|yes|y|ok)$/i.test(first)) return { cmd: `${p.cmd} 板 ${ans}` }; // 板の名前だけの答え
-  if (CMD_VERBS.includes(first) || (/^(板|直方体|長穴|穴)\d*$/.test(first) && !(p.target && first === '板'))) { S.pending = null; return { cmd: cmdText }; }
+  if (p.target && ans.split(' ').length === 1 && !CMD_KIND_RE.test(first) && !CMD_VERBS.includes(first) && !/^(はい|yes|y|ok)$/i.test(first)) return { cmd: `${p.cmd} 板 ${ans}` }; // 板の名前だけの答え
+  if (CMD_VERBS.includes(first) || (CMD_KIND_RE.test(first) && !(p.target && first === '板'))) { S.pending = null; return { cmd: cmdText }; }
   if (/^(はい|yes|y|ok)$/i.test(ans)) {
     if (!p.suggest) return { ask: '「はい」で答えられる案がありません。 足りない値を書いてください' };
     return { cmd: `${p.cmd} ${p.suggest}` };

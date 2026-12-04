@@ -501,11 +501,12 @@ function namesMarkdown() {
  *     need : 一緒に指定が要る項目 (英語名)
  *     elem : 並び (vec) の要素の種類  pos (0 より大きい数) / coord (座標。 0・負も可)
  *     eg   : 例の値 (テストで、実際に読めることを確かめる)
+ *     kinds: その列を使う種類 (省略すると、表を共有するすべての種類。 solid は板と円柱で共有)
  *     cmd  : 命令での呼び名。 i は、値が並び (vec) のときの何番目か (0 から)。 clear は、その項目を消す言葉 (値なし)
  *   命令の対象にしない行は、CMD_OUT に理由を書く (表のすべての行が、CMD_COLS か CMD_OUT のどちらかにある。 テストで確かめる)
  * ===================================================================== */
 const CMD_KIND = { // 種類の呼び名 (対象の最初の言葉)
-  box: ['板', '直方体'], hole: ['穴'], slot: ['長穴'],
+  box: ['板', '直方体'], cylinder: ['円柱'], hole: ['穴'], slot: ['長穴'],
 };
 const CMD_VERBS = ['追加', '変更', '削除', '複製', '移動'];
 const CMD_WORDS = { // 値を持たない言葉
@@ -513,12 +514,17 @@ const CMD_WORDS = { // 値を持たない言葉
 };
 const CMD_COLS = {
   'solid.name': { type: 'name', unit: '', req: false, def: null, eg: 'base', cmd: [{ n: '名前' }] },
-  'solid.size': { type: 'vec3', elem: 'pos', unit: 'mm', req: true, def: null, eg: [100, 50, 10], cmd: [{ n: '大きさ' }, { n: '幅', i: 0 }, { n: '奥行', i: 1 }, { n: '高さ', i: 2 }] },
+  'solid.size': { kinds: ['box'], type: 'vec3', elem: 'pos', unit: 'mm', req: true, def: null, eg: [100, 50, 10], cmd: [{ n: '大きさ' }, { n: '幅', i: 0 }, { n: '奥行', i: 1 }, { n: '高さ', i: 2 }] },
   'solid.at': { type: 'vec3', elem: 'coord', unit: 'mm', req: false, def: [0, 0, 0], eg: [5, 6, 7], cmd: [{ n: '位置' }, { n: 'x', i: 0 }, { n: 'y', i: 1 }, { n: 'z', i: 2 }] },
   'solid.finish': { type: 'text', unit: '', req: false, def: null, eg: 'Ra 1.6', cmd: [{ n: '仕上げ' }] },
-  'solid.corner_radius': { type: 'pos', unit: 'mm', req: false, def: null, eg: 2, cmd: [{ n: '角R' }] },
+  'solid.corner_radius': { kinds: ['box'], type: 'pos', unit: 'mm', req: false, def: null, eg: 2, cmd: [{ n: '角R' }] },
   'solid.chamfer': { type: 'pos', unit: 'mm', req: false, def: null, eg: 1, cmd: [{ n: '上面取り' }] },
   'solid.chamfer_bottom': { type: 'pos', unit: 'mm', req: false, def: null, eg: 1, cmd: [{ n: '下面取り' }] },
+  'solid.diameter': { kinds: ['cylinder'], type: 'pos', unit: 'mm', req: true, def: null, eg: 20, cmd: [{ n: '直径' }] },
+  'solid.height': { kinds: ['cylinder'], type: 'pos', unit: 'mm', req: true, def: null, eg: 15, cmd: [{ n: '高さ' }] },
+  'solid.tol': { kinds: ['cylinder'], type: 'text', unit: '', req: false, def: null, eg: 'g6', cmd: [{ n: '公差' }] },
+  'solid.fillet': { kinds: ['cylinder'], type: 'pos', unit: 'mm', req: false, def: null, eg: 2, cmd: [{ n: '上丸め' }] },
+  'solid.fillet_bottom': { kinds: ['cylinder'], type: 'pos', unit: 'mm', req: false, def: null, eg: 2, cmd: [{ n: '下丸め' }] },
   'hole_p.target': { type: 'ref', unit: '', req: true, def: null, eg: 'base', cmd: [{ n: '板' }] }, // 省略したときは、命令側が「直前に触った板」を補う (YAML には必ず書く)
   'hole_p.diameter': { type: 'pos', unit: 'mm', req: 'unlessThread', def: null, eg: 6, cmd: [{ n: '直径' }] },
   'hole_p.at': { type: 'vec2', elem: 'coord', unit: 'mm', req: true, def: null, eg: [20, 25], cmd: [{ n: '位置' }, { n: 'x', i: 0 }, { n: 'y', i: 1 }] },
@@ -539,12 +545,11 @@ const CMD_COLS = {
   'slot_p.at': { type: 'vec2', elem: 'coord', unit: 'mm', req: true, def: null, eg: [50, 25], cmd: [{ n: '位置' }, { n: 'x', i: 0 }, { n: 'y', i: 1 }] },
   'slot_p.dir': { type: 'enum', values: ['x', 'y'], unit: '', req: false, def: 'x', eg: 'y', cmd: [{ n: '向き' }] },
 };
-const CMD_OUT = { // 命令の対象にしない行と、その理由
-  'part_kinds.cylinder': '円柱は、範囲を広げるときに入れる (最初は板・穴・長穴だけ)',
-  'solid.diameter': '円柱の項目 (範囲外)', 'solid.height': '円柱の項目 (範囲外)', 'solid.fillet': '円柱の項目 (範囲外)', 'solid.fillet_bottom': '円柱の項目 (範囲外)',
-  'solid.tol': '軸の公差 (円柱の項目)。 板には使わない',
+const CMD_OUT = { // 命令の対象にしない行と、その理由 (今は、すべての行が命令の対象)
 };
 /* 種類の行 (part_kinds) の命令での呼び名 */
-const CMD_KIND_TABLE = { 'part_kinds.box': 'box', 'part_kinds.hole': 'hole', 'part_kinds.slot': 'slot' };
+const CMD_KIND_TABLE = { 'part_kinds.box': 'box', 'part_kinds.cylinder': 'cylinder', 'part_kinds.hole': 'hole', 'part_kinds.slot': 'slot' };
 /* 項目の表 (solid / hole_p / slot_p) が、どの種類に当たるか */
-const CMD_TABLES = { box: 'solid', hole: 'hole_p', slot: 'slot_p' };
+const CMD_TABLES = { box: 'solid', cylinder: 'solid', hole: 'hole_p', slot: 'slot_p' };
+/* その種類で使える列 (CMD_COLS のキー)。 solid は板と円柱で共有し、列に kinds があれば、その種類だけ */
+const cmdColsOf = (kind) => Object.keys(CMD_COLS).filter((k) => k.startsWith(CMD_TABLES[kind] + '.') && (!CMD_COLS[k].kinds || CMD_COLS[k].kinds.includes(kind)));

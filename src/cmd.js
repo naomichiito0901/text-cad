@@ -2,7 +2,8 @@
  * N-2: 命令の読み取り (docs/命令の文法.md)
  *   parseCommand(text, ctx) → { ok: true, verb, implicit, target, specs } または { ok: false, code, message, word? }
  *   YAML は触らない。 同じ文なら、必ず同じ結果 (AI は使わない)。 読めない文は、推測せず、理由を返す。
- *   ctx.lastKind: 直前に触った対象の種類 ('box' / 'hole' / 'slot')。 対象を書かない文で使う
+ *   ctx.lastKind: 直前に触った対象の種類 ('box' / 'cylinder' / 'hole' / 'slot')。 対象を書かない文で使う
+ *   ctx.nameKinds: 識別名 → 種類 ('box' / 'cylinder') (識別名で対象を指す文で使う。 なければ box)
  *   target: { kind, index } (穴1) / { kind, name } (識別名) / { kind } (追加) / { last: true, kind } (直前の対象)
  *   specs : [{ key, i?, op: 'set' | 'add' | 'clear' | 'noop', value? }]  key は英語の項目名。 i は並びの何番目か
  * ===================================================================== */
@@ -17,8 +18,8 @@ const cmdFail = (code, message, extra) => Object.assign({ ok: false, code, messa
 const CMD_NAMES = (() => {
   const out = {};
   Object.keys(CMD_TABLES).forEach((kind) => {
-    const t = CMD_TABLES[kind], list = [];
-    Object.keys(CMD_COLS).filter((k) => k.startsWith(t + '.')).forEach((k) => CMD_COLS[k].cmd.forEach((m) => list.push({ n: m.n, key: k.split('.')[1], i: m.i, clear: !!m.clear, col: CMD_COLS[k] })));
+    const list = [];
+    cmdColsOf(kind).forEach((k) => CMD_COLS[k].cmd.forEach((m) => list.push({ n: m.n, key: k.split('.')[1], i: m.i, clear: !!m.clear, col: CMD_COLS[k] })));
     if (kind === 'hole' || kind === 'slot') list.push({ n: '上面', word: true });
     list.sort((a, b) => b.n.length - a.n.length);
     out[kind] = list;
@@ -27,6 +28,8 @@ const CMD_NAMES = (() => {
 })();
 const CMD_KIND_OF = (() => { const m = {}; Object.keys(CMD_KIND).forEach((k) => CMD_KIND[k].forEach((n) => { m[n] = k; })); return m; })();
 const CMD_NUM = '\\d+(?:\\.\\d+)?';
+const CMD_KIND_ALT = Object.keys(CMD_KIND_OF).sort((a, b) => b.length - a.length).join('|'); // 種類の呼び名 (長いものを先に)
+const CMD_KIND_RE = new RegExp(`^(${CMD_KIND_ALT})(\\d+)?$`);
 
 /* 数 (単位つきも可)。 失敗は { err } */
 function cmdNumber(s, unit, what, rule) {
@@ -49,11 +52,11 @@ function parseCommand(text, ctx) {
   const tokens = cmdTokens(s);
   let verb = null, pos = 0;
   if (CMD_VERBS.includes(tokens[0])) { verb = tokens[0]; pos = 1; }
-  if (pos >= tokens.length) return cmdFail('NO_TARGET', `「${verb}」のあとに、対象 (板・穴・長穴) を書いてください`);
+  if (pos >= tokens.length) return cmdFail('NO_TARGET', `「${verb}」のあとに、対象 (板・円柱・穴・長穴) を書いてください`);
 
   /* ---- 対象 ---- */
   let target = null, implicitVerb = null;
-  const t0 = tokens[pos], nm = /^(板|直方体|長穴|穴)(\d+)?$/.exec(t0);
+  const t0 = tokens[pos], nm = CMD_KIND_RE.exec(t0);
   const nameStart = (kind, t) => (CMD_NAMES[kind] || []).some((e) => t.startsWith(e.n) || (/^[xyzXYZ]([=+\-\d.]|$)/.test(t) && e.n === t[0].toLowerCase()));
   const valueOnly = (kind, t) => (kind === 'hole' && (/^M\d+(?:\.\d+)?$/.test(t) || /^[A-Za-z]{1,2}\d{1,2}$/.test(t))) || (kind === 'box' && new RegExp(`^${CMD_NUM}(?:[×xX*,]${CMD_NUM})+(?:mm)?$`).test(t));
   const isSpec = (kind, t) => nameStart(kind, t) || valueOnly(kind, t);
@@ -66,11 +69,11 @@ function parseCommand(text, ctx) {
   } else if (ctx.lastKind && isSpec(ctx.lastKind, t0)) {
     target = { last: true, kind: ctx.lastKind }; implicitVerb = '変更';
   } else if (!ctx.lastKind && Object.keys(CMD_NAMES).some((k) => isSpec(k, t0))) {
-    return cmdFail('NO_TARGET', '対象がありません。 先に 板・穴・長穴 のどれかを書いてください (例: 穴1 直径12)', { word: t0 });
-  } else if (/^[^\s=+\-*×,.\d][^\s=,]*$/.test(t0) && !CMD_VERBS.includes(t0) && tokens.slice(pos + 1).some((t) => /^(板|直方体|長穴|穴)(\d+)?$/.test(t))) {
+    return cmdFail('NO_TARGET', '対象がありません。 先に 板・円柱・穴・長穴 のどれかを書いてください (例: 穴1 直径12)', { word: t0 });
+  } else if (/^[^\s=+\-*×,.\d][^\s=,]*$/.test(t0) && !CMD_VERBS.includes(t0) && tokens.slice(pos + 1).some((t) => CMD_KIND_RE.test(t))) {
     return cmdFail('UNKNOWN', `「${t0}」が読めません (動作の書き間違いかもしれません)`, { word: t0 });
   } else if (/^[^\s=+\-*×,.\d][^\s=,]*$/.test(t0) && !CMD_VERBS.includes(t0) && !CMD_VERBS.includes(t0)) {
-    target = { kind: 'box', name: t0 }; implicitVerb = '変更'; pos++;
+    target = { kind: (ctx.nameKinds && ctx.nameKinds[t0]) || 'box', name: t0 }; implicitVerb = '変更'; pos++;
   } else {
     return cmdFail('UNKNOWN', `「${t0}」が読めません`, { word: t0 });
   }
@@ -78,7 +81,7 @@ function parseCommand(text, ctx) {
   const implicit = !CMD_VERBS.includes(tokens[0]);
   const kind = target.kind;
   if (verb === '追加' && (target.index || target.name || target.last)) return cmdFail('VERB_TARGET', '「追加」は、種類だけで指定します (例: 穴 直径8 x=20 y=25)');
-  if (verb !== '追加' && !target.index && !target.name && !target.last) return cmdFail('VERB_TARGET', `「${verb}」は、番号か識別名で対象を指します (例: ${verb} ${kind === 'hole' ? '穴1' : kind === 'slot' ? '長穴1' : '板1'})`);
+  if (verb !== '追加' && !target.index && !target.name && !target.last) return cmdFail('VERB_TARGET', `「${verb}」は、番号か識別名で対象を指します (例: ${verb} ${CMD_KIND_JA[kind]}1)`);
 
   /* ---- 指定 ---- */
   const names = CMD_NAMES[kind], specs = [], rest = tokens.slice(pos);
@@ -189,14 +192,14 @@ function cmdSuggest(word, kind) {
   });
   return best ? best.c : null;
 }
-const CMD_KIND_JA = { box: '板', hole: '穴', slot: '長穴' };
+const CMD_KIND_JA = { box: '板', cylinder: '円柱', hole: '穴', slot: '長穴' };
 function cmdHint(fail) {
   if (fail.code !== 'UNKNOWN' || !fail.word) return fail;
   const k = fail.kind, s = cmdSuggest(fail.word, k), head = k ? `${CMD_KIND_JA[k]}${k === 'box' ? '' : '1'}` : '';
   let msg;
   if (s && s.e) msg = `もしかして: ${s.n} (例: ${head}${head ? ' ' : ''}${s.n}${cmdSample(s.e)})`;
   else if (s) msg = `もしかして: ${s.n} (例: ${CMD_VERBS.includes(s.n) ? `${s.n} 穴1` : `${s.n} 直径8 x=20 y=25`})`;
-  else msg = k === 'hole' ? '書き方の例: 穴1 直径12 / 穴 直径8 x=20 y=25' : k === 'slot' ? '書き方の例: 長穴1 幅8 / 長穴 幅8 長さ28 x=78 y=30' : k === 'box' ? '書き方の例: 板 100×50×10 / 板1 高さ12' : '書き方の例: 穴1 直径12 / 板 100×50×10 / 削除 穴2';
+  else msg = k === 'hole' ? '書き方の例: 穴1 直径12 / 穴 直径8 x=20 y=25' : k === 'slot' ? '書き方の例: 長穴1 幅8 / 長穴 幅8 長さ28 x=78 y=30' : k === 'box' ? '書き方の例: 板 100×50×10 / 板1 高さ12' : k === 'cylinder' ? '書き方の例: 円柱 直径20 高さ15 / 円柱1 直径22' : '書き方の例: 穴1 直径12 / 板 100×50×10 / 削除 穴2';
   return Object.assign({}, fail, { message: `${fail.message} ${msg}` });
 }
 
@@ -224,7 +227,7 @@ function cmdHelpType(c, e) {
 function cmdHelp() {
   const kinds = Object.keys(CMD_TABLES).map((kind) => {
     const t = CMD_TABLES[kind], ja = CMD_KIND[kind][0], rows = [];
-    Object.keys(CMD_COLS).filter((k) => k.startsWith(t + '.')).forEach((k) => {
+    cmdColsOf(kind).forEach((k) => {
       const c = CMD_COLS[k], key = k.split('.')[1], names = c.cmd.map((m) => m.n);
       const main = c.cmd.find((m) => m.i === undefined && !m.clear) || c.cmd[0];
       const need = c.need ? `。 ${c.need.map((n) => { const m = CMD_COLS[`${t}.${n}`]; return m ? m.cmd[0].n : n; }).join('・')} と一緒に指定します` : '';

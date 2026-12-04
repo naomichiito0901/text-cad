@@ -7,14 +7,14 @@ const fs = require('fs'), path = require('path'), vm = require('vm');
 const rd = (f) => fs.readFileSync(path.resolve(__dirname, '../src', f), 'utf8');
 const core = rd('core.js').split('\n').slice(0, 897).join('\n');
 const ctx = vm.createContext({ jsyaml: require('js-yaml') });
-vm.runInContext([core, rd('names.js'), rd('cmd.js'), rd('cmd-yaml.js')].join('\n') + '\nthis.cmdHelp = cmdHelp; this.parseCommand = parseCommand; this.CMD_COLS = CMD_COLS; this.CMD_TABLES = CMD_TABLES; this.CMD_VERBS = CMD_VERBS; this.CMD_WORDS = CMD_WORDS;', ctx);
+vm.runInContext([core, rd('names.js'), rd('cmd.js'), rd('cmd-yaml.js')].join('\n') + '\nthis.cmdHelp = cmdHelp; this.parseCommand = parseCommand; this.CMD_COLS = CMD_COLS; this.CMD_TABLES = CMD_TABLES; this.CMD_VERBS = CMD_VERBS; this.CMD_WORDS = CMD_WORDS; this.cmdColsOf = cmdColsOf;', ctx);
 const A = ctx, errs = [];
 const check = (name, ok, info = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${info ? ' ' + info : ''}`); if (!ok) errs.push(name); };
 const H = A.cmdHelp();
 
 /* 1. 表と 1 対 1 */
 for (const k of H.kinds) {
-  const t = A.CMD_TABLES[k.kind], keys = Object.keys(A.CMD_COLS).filter((x) => x.startsWith(t + '.')).map((x) => x.split('.')[1]);
+  const t = A.CMD_TABLES[k.kind], keys = A.cmdColsOf(k.kind).map((x) => x.split('.')[1]);
   check(`${k.ja}: 表の項目 ${keys.length} 個がヘルプに 1 回ずつ`, JSON.stringify(k.rows.map((r) => r.key)) === JSON.stringify(keys));
 }
 /* 2. 例が読めて、その項目に例の値が入る */
