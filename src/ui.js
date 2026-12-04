@@ -679,6 +679,49 @@ document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('clic
 }));
 stepsEl.querySelectorAll('[data-step]').forEach((b) => b.addEventListener('click', () => goStep(+b.dataset.step)));
 $('reset-view').addEventListener('click', () => { fitNext = true; if (cur) present(); });
+/* ---------- N-3: 命令欄 (docs/命令の文法.md)。 YAML が正本。 命令は書き換えの手段で、履歴は画面の中だけ ---------- */
+const cmdS = cmdSession(), cmdIn = $('cmd-in'), cmdHist = $('cmd-hist'), hlBox = $('ed-hl');
+const LINE_PX = 13 * 1.6;
+function hlSet(lines) {
+  const pre = hlBox.firstElementChild, on = new Set(lines || []);
+  pre.innerHTML = lines && lines.length ? ed.value.split('\n').map((l, i) => `<span class="ln${on.has(i) ? ' hl' : ''}">${E(l) || ' '}</span>`).join('') : '';
+  hlSync();
+}
+function hlSync() { hlBox.firstElementChild.style.transform = `translate(${-ed.scrollLeft}px, ${-ed.scrollTop}px)`; }
+function cmdDraw() {
+  cmdHist.innerHTML = cmdS.hist.slice(-4).map((h) => `<div><span class="q">› ${E(h.cmd)}</span> <span class="a ${h.ok ? 'ok' : 'ng'}">${E(h.msg)}</span></div>`).join('');
+  cmdHist.scrollTop = cmdHist.scrollHeight;
+  $('cmd-undo').disabled = !cmdS.steps.length; $('cmd-redo').disabled = !cmdS.redo.length;
+}
+function cmdApplied(r, was) { // 結果を YAML の欄に反映する
+  ed.value = r.text; fitNext = true; run();
+  hlSet(r.changed);
+  if (r.changed && r.changed.length) { const y = r.changed[0] * LINE_PX + 10; if (y < ed.scrollTop || y > ed.scrollTop + ed.clientHeight - 2 * LINE_PX) ed.scrollTop = Math.max(0, y - 3 * LINE_PX); }
+  if (was && !approvalValid()) { const h = cmdS.hist[cmdS.hist.length - 1]; h.msg += ' (承認が外れました。 再度検図してください)'; }
+}
+function cmdDo(fn) {
+  const was = approvalValid(), before = ed.value, r = fn(before);
+  if (r.ok && r.text !== before) cmdApplied(r, was);
+  cmdDraw();
+  return r;
+}
+$('cmd-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const t = cmdIn.value.trim(); if (!t) return;
+  const r = cmdDo((txt) => cmdExec(cmdS, txt, t));
+  if (r.ok) cmdIn.value = '';
+});
+$('cmd-undo').addEventListener('click', () => { cmdDo((txt) => cmdUndo(cmdS, txt)); cmdIn.focus(); });
+$('cmd-redo').addEventListener('click', () => { cmdDo((txt) => cmdRedo(cmdS, txt)); cmdIn.focus(); });
+cmdIn.addEventListener('keydown', (e) => {
+  const z = (e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z'), y = (e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y');
+  if (!(z || y) || cmdIn.value) return; // 文を入力中の Ctrl+Z は、文字の取り消しのまま
+  e.preventDefault();
+  cmdDo((txt) => ((z && e.shiftKey) || y ? cmdRedo(cmdS, txt) : cmdUndo(cmdS, txt)));
+});
+ed.addEventListener('input', () => hlSet(null)); // YAML を直接直したら、色づけは外す
+ed.addEventListener('scroll', hlSync);
+cmdDraw();
 $('reset-text').addEventListener('click', () => { ed.value = SAMPLES[slot]; fitNext = true; run(); });
 
 /* ダウンロード */
@@ -1025,6 +1068,6 @@ window.__cad = {
   run, goStep, kernelExport, interferenceFor, floatingParts,
   // 干渉の計算が終わるまで待つ (テスト用)
   settled: async () => { for (let i = 0; i < 2000 && wf && ((wf.interference && wf.interference.state === 'pending') || (wf.drawings && wf.drawings.some((x) => x.d.state === 'pending'))); i++) await new Promise((r) => setTimeout(r, 30)); }, kernelModelOf, get cur() { return cur; }, get wf() { return wf; }, store, toDXF, toDXFText, dxfUnencodable, dxfSjisText, DXF_FORMATS, toSTL, makeZip, sheetSVG,
-  parseMech, holeSteps, parseFeatures, expandMech, expandedText, featureParts, FACE_NAMES, solidsOf, buildDrawing, sectionFor, buildSectionDrawing, collinearReduce, parseSections, build3dMech, conformPolys, buildScene, buildWorkflow, stepHeader, toIFC, jsyaml, hashSpec, SAMPLES_JA, namesMarkdown, NAME_TITLES, NAME_SECTIONS, normalizeSpec, loadSpec, translateNames, inputNotices, NAME_TABLES, NAME_GRAPH, parseCommand, cmdNormalize, CMD_NAMES, CMD_COLS, CMD_OUT, CMD_KIND, CMD_VERBS, CMD_WORDS, CMD_KIND_TABLE, CMD_TABLES,
+  parseMech, holeSteps, parseFeatures, expandMech, expandedText, featureParts, FACE_NAMES, solidsOf, buildDrawing, sectionFor, buildSectionDrawing, collinearReduce, parseSections, build3dMech, conformPolys, buildScene, buildWorkflow, stepHeader, toIFC, jsyaml, hashSpec, SAMPLES_JA, namesMarkdown, NAME_TITLES, NAME_SECTIONS, normalizeSpec, loadSpec, translateNames, inputNotices, NAME_TABLES, NAME_GRAPH, parseCommand, cyRun, cmdSession, cmdExec, cmdUndo, cmdRedo, cyChangedLines, cmdNormalize, CMD_NAMES, CMD_COLS, CMD_OUT, CMD_KIND, CMD_VERBS, CMD_WORDS, CMD_KIND_TABLE, CMD_TABLES,
   samples: { single: SAMPLES.mechanical, assembly: SAMPLE_ASM, shape: SAMPLE_FEAT, holes: SAMPLE_HOLES, sketch: SAMPLE_SK, arch: SAMPLES.architecture },
 };

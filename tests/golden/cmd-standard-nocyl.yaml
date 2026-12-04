@@ -1,0 +1,5 @@
+domain: mechanical
+parts:
+  - box: {name: base, size: [100, 50, 10], finish: Ra 1.6}
+  - hole: {target: base, diameter: 8, at: [20, 25], fit: H7}
+  - hole: {target: base, diameter: 8, at: [50, 25], fit: H7}
