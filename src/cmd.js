@@ -199,3 +199,41 @@ function cmdHint(fail) {
   else msg = k === 'hole' ? '書き方の例: 穴1 直径12 / 穴 直径8 x=20 y=25' : k === 'slot' ? '書き方の例: 長穴1 幅8 / 長穴 幅8 長さ28 x=78 y=30' : k === 'box' ? '書き方の例: 板 100×50×10 / 板1 高さ12' : '書き方の例: 穴1 直径12 / 板 100×50×10 / 削除 穴2';
   return Object.assign({}, fail, { message: `${fail.message} ${msg}` });
 }
+
+/* ---- N-5: 項目名のヘルプ (対応表・列から自動で作る。 手で書き足さない) ----
+ *   cmdHelp() → { verbs: [{n, text}], words: [{n, text}], kinds: [{kind, ja, rows: [{key, names, type, rule, example}]}] }
+ *   rows は、CMD_COLS の順。 example は、実際に読める文 (テストで、読めること・同じ値になることを確かめる) */
+const CMD_VERB_HELP = {
+  '追加': 'その種類の項目を作る (例: 穴 直径8 x=20 y=25)', '変更': '指定した項目の値を変える (例: 穴1 直径12)', '削除': '項目を消す。 値だけを消すときは項目名をつける (例: 削除 穴1 深さ)',
+  '複製': '同じ内容の項目を作る。 変えたい値があれば書く (例: 複製 穴1 x=50)', '移動': '位置だけを変える。 x=20 y=10 (その位置) か x+5 y-3 (今の位置から) (例: 移動 穴2 x+5)',
+};
+const cmdEgText = (c, v) => {
+  if (Array.isArray(v)) return v.join(c.type === 'vec3' ? '×' : ',');
+  const t = String(v); return /\s/.test(t) ? `「${t}」` : t;
+};
+function cmdHelpType(c, e) {
+  const u = c.unit ? ` (${c.unit})` : '';
+  if (c.type === 'enum') return `${c.values.join(' / ')} のどれか`;
+  if (c.type === 'pos') return `0 より大きい数${u}`;
+  if (c.type === 'vec3') return `3 つの数${u} (${e.cmd.filter((m) => m.i !== undefined).map((m) => m.n).join('・')} を 1 つずつでも指定できる)`;
+  if (c.type === 'vec2') return `2 つの数${u} (${e.cmd.filter((m) => m.i !== undefined).map((m) => m.n).join('・')} を 1 つずつでも指定できる)`;
+  if (c.type === 'ref') return '板の名前';
+  if (c.type === 'name') return '識別名';
+  return '文字';
+}
+function cmdHelp() {
+  const kinds = Object.keys(CMD_TABLES).map((kind) => {
+    const t = CMD_TABLES[kind], ja = CMD_KIND[kind][0], rows = [];
+    Object.keys(CMD_COLS).filter((k) => k.startsWith(t + '.')).forEach((k) => {
+      const c = CMD_COLS[k], key = k.split('.')[1], names = c.cmd.map((m) => m.n);
+      const main = c.cmd.find((m) => m.i === undefined && !m.clear) || c.cmd[0];
+      const need = c.need ? `。 ${c.need.map((n) => { const m = CMD_COLS[`${t}.${n}`]; return m ? m.cmd[0].n : n; }).join('・')} と一緒に指定します` : '';
+      const rule = (c.req === true ? '必須 (追加するとき)' : c.req === 'unlessThread' ? 'ねじを指定しないときは必須' : c.def !== null && c.def !== undefined ? `省略できる (既定 ${Array.isArray(c.def) ? c.def.join(',') : c.def})` : '省略できる') + need;
+      const num = typeof c.eg === 'number' || Array.isArray(c.eg);
+      const example = `${ja}1 ${main.n}${/^[\x00-\x7f]+$/.test(main.n) ? '=' : (num ? '' : '=')}${cmdEgText(c, c.eg)}`;
+      rows.push({ key, names, type: cmdHelpType(c, { cmd: c.cmd }), rule, example, clear: c.cmd.filter((m) => m.clear).map((m) => m.n) });
+    });
+    return { kind, ja, rows };
+  });
+  return { verbs: CMD_VERBS.map((n) => ({ n, text: CMD_VERB_HELP[n] || '' })), words: Object.keys(CMD_WORDS).map((n) => ({ n, text: CMD_WORDS[n] })), kinds };
+}
