@@ -143,6 +143,6 @@ const fs = require('fs');
   check('文書 (docs/命令の文法.md) に、すべての呼び名・種類の名前・動作の言葉が載っている', missing.length === 0, missing.join(','));
 
   await b.close();
-  if (errs.length) { console.log('FAILED:', errs.join(' | ')); process.exit(1); }
-  console.log('ALL PASS');
+  console.log('ERRORS', errs);
+  process.exit(errs.length ? 1 : 0);
 })();
