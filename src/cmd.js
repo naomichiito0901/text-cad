@@ -67,7 +67,9 @@ function parseCommand(text, ctx) {
     target = { last: true, kind: ctx.lastKind }; implicitVerb = '変更';
   } else if (!ctx.lastKind && Object.keys(CMD_NAMES).some((k) => isSpec(k, t0))) {
     return cmdFail('NO_TARGET', '対象がありません。 先に 板・穴・長穴 のどれかを書いてください (例: 穴1 直径12)', { word: t0 });
-  } else if (/^[^\s=+\-*×,.\d][^\s=,]*$/.test(t0) && !CMD_VERBS.includes(t0)) {
+  } else if (/^[^\s=+\-*×,.\d][^\s=,]*$/.test(t0) && !CMD_VERBS.includes(t0) && tokens.slice(pos + 1).some((t) => /^(板|直方体|長穴|穴)(\d+)?$/.test(t))) {
+    return cmdFail('UNKNOWN', `「${t0}」が読めません (動作の書き間違いかもしれません)`, { word: t0 });
+  } else if (/^[^\s=+\-*×,.\d][^\s=,]*$/.test(t0) && !CMD_VERBS.includes(t0) && !CMD_VERBS.includes(t0)) {
     target = { kind: 'box', name: t0 }; implicitVerb = '変更'; pos++;
   } else {
     return cmdFail('UNKNOWN', `「${t0}」が読めません`, { word: t0 });
@@ -151,4 +153,49 @@ function cmdSpecValue(e, raw, verb, explicit) {
   const out = [];
   for (const p of parts) { const n = cmdNumber(p, c.unit, what, c.elem === 'pos' ? 'pos' : ''); if (n.err) return { err: n.err }; out.push(n.v); }
   return { value: out };
+}
+
+/* ---- N-4: 読めなかった言葉への「もしかして」 (近さの決め方は決まっている。 AI は使わない) ----
+ *   共通する文字の数が多い順 → 長さの差が小さい順 → 一覧の順。 英字は、1 文字違いまでを近いとみなす */
+function cmdLev(a, b) {
+  const d = []; for (let i = 0; i <= a.length; i++) { d[i] = [i]; } for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+function cmdSample(e) {
+  if (!e || !e.col) return '';
+  const c = e.col;
+  if (e.clear) return '';
+  if (c.type === 'enum') return c.values[0];
+  if (c.type === 'vec3' && e.i === undefined) return '100×50×10';
+  if (c.type === 'vec2' && e.i === undefined) return '20,25';
+  if (c.type === 'text' || c.type === 'ref' || c.type === 'name') return e.key === 'fit' ? 'H7' : 'abc';
+  return '12';
+}
+function cmdSuggest(word, kind) {
+  const w = String(word || '').replace(/[\d=+\-.×*,]/g, '').replace(/[経巾]/g, (c) => ({ 経: '径', 巾: '幅' }[c])); // 字体の違い (経→径・巾→幅)
+  if (!w) return null;
+  let cands = [];
+  if (kind && CMD_NAMES[kind]) CMD_NAMES[kind].forEach((e) => { if (!e.word && e.n.length > 1) cands.push({ n: e.n, e }); });
+  else { CMD_VERBS.forEach((n) => cands.push({ n })); Object.keys(CMD_KIND_OF).forEach((n) => cands.push({ n })); }
+  let best = null;
+  cands.forEach((c, idx) => {
+    let common = 0; new Set(w).forEach((ch) => { if (c.n.includes(ch)) common++; });
+    if (!common && w.length >= 2 && /^[\x00-\x7f]+$/.test(w) && cmdLev(w.toLowerCase(), c.n.toLowerCase()) <= 1) common = w.length;
+    const dist = new Set(w).size;
+    if (!(common * 2 > dist || (dist <= 2 && common >= 1))) return;
+    const sc = [common, -Math.abs(c.n.length - w.length), -idx];
+    if (!best || sc[0] > best.sc[0] || (sc[0] === best.sc[0] && (sc[1] > best.sc[1] || (sc[1] === best.sc[1] && sc[2] > best.sc[2])))) best = { c, sc };
+  });
+  return best ? best.c : null;
+}
+const CMD_KIND_JA = { box: '板', hole: '穴', slot: '長穴' };
+function cmdHint(fail) {
+  if (fail.code !== 'UNKNOWN' || !fail.word) return fail;
+  const k = fail.kind, s = cmdSuggest(fail.word, k), head = k ? `${CMD_KIND_JA[k]}${k === 'box' ? '' : '1'}` : '';
+  let msg;
+  if (s && s.e) msg = `もしかして: ${s.n} (例: ${head}${head ? ' ' : ''}${s.n}${cmdSample(s.e)})`;
+  else if (s) msg = `もしかして: ${s.n} (例: ${CMD_VERBS.includes(s.n) ? `${s.n} 穴1` : `${s.n} 直径8 x=20 y=25`})`;
+  else msg = k === 'hole' ? '書き方の例: 穴1 直径12 / 穴 直径8 x=20 y=25' : k === 'slot' ? '書き方の例: 長穴1 幅8 / 長穴 幅8 長さ28 x=78 y=30' : k === 'box' ? '書き方の例: 板 100×50×10 / 板1 高さ12' : '書き方の例: 穴1 直径12 / 板 100×50×10 / 削除 穴2';
+  return Object.assign({}, fail, { message: `${fail.message} ${msg}` });
 }

@@ -247,7 +247,7 @@ function cyRun(text, cmdText, ctx) {
   if (doc.err) return cyRefuse('YAML', doc.err);
   const lastItem = cyResolveLast(doc, ctx.last);
   const cmd = parseCommand(cmdText, { lastKind: lastItem ? lastItem.kind : null });
-  if (!cmd.ok) return { ok: false, code: cmd.code, message: cmd.message };
+  if (!cmd.ok) { const h = cmdHint(cmd); return { ok: false, code: h.code, message: h.message }; }
   const { verb, target, specs } = cmd, kind = target.kind;
   const done = (newText, message, touchedLine, lastBox, lastKeep) => {
     let nd; try { nd = cyDoc(newText); } catch (e) { nd = { err: String(e) }; }
@@ -286,7 +286,11 @@ function cyRun(text, cmdText, ctx) {
       if (/^\d+$/.test(t)) { const b = boxes[parseInt(t, 10) - 1]; if (!b) return cyRefuse('INDEX', `板${t} はありません (板は ${boxes.length} 個です)`); vals.target = cyBoxName(b); }
       else if (!boxes.some((b) => cyBoxName(b) === t)) return cyRefuse('NO_BOX', `「${t}」という板はありません`);
     }
-    if (missing.length) return cyRefuse('ASK', `${CY_KIND_JA[kind]}を追加するには、${missing.map((k) => CY_MISSING[k][0]).join('・')}が必要です。 例: ${cmdText.trim()} ${missing.map((k) => CY_MISSING[k][1]).join(' ')} (YAML は変えていません)`);
+    if (missing.length) {
+      let suggest = null, hint = `値だけを答えてください (例: ${missing.map((k) => CY_MISSING[k][1]).join(' ')})`;
+      if (missing.includes('target')) { const boxes = doc.byKind.box, nm = cyBoxName(boxes[boxes.length - 1]); suggest = `板 ${nm}`; hint = `板は ${boxes.map(cyBoxName).join('・')} があります。 板の名前を答えてください (「はい」なら ${nm})`; }
+      return Object.assign(cyRefuse('ASK', `${CY_KIND_JA[kind]}を追加するには、${missing.map((k) => CY_MISSING[k][0]).join('・')}が必要です。 ${hint}。 YAML は変えていません`), { ask: { cmd: cmdText.trim(), suggest, target: missing.includes('target') } });
+    }
     const parts = [];
     for (const key of CY_ORDER[kind]) {
       if (vals[key] === undefined) continue;
@@ -379,12 +383,32 @@ function cyRun(text, cmdText, ctx) {
  * 命令の履歴・取り消し・やり直し (画面の中だけ。 YAML・ハッシュ・納品物には入れない)
  *   取り消しは「命令の前の YAML 全体」に戻す。 命令のあとに YAML が直接直されていたら、断る (直した内容を黙って消さない)
  * ===================================================================== */
-function cmdSession() { return { steps: [], redo: [], hist: [], ctx: { last: null, lastBox: null } }; }
+function cmdSession() { return { steps: [], redo: [], hist: [], pending: null, ctx: { last: null, lastBox: null } }; }
 function cmdPush(S, cmd, msg, ok) { S.hist.push({ cmd, msg, ok }); if (S.hist.length > 6) S.hist.shift(); }
+/* 聞き返しの答え: 「はい」(案があるとき) か、値だけ。 新しい文 (動作か 板・穴・長穴 で始まる) なら、聞き返しはやめて、新しい命令として読む */
+function cmdAnswer(S, cmdText) {
+  const p = S.pending, ans = cmdNormalize(cmdText), first = ans.split(' ')[0];
+  if (!p) return { cmd: cmdText };
+  if (p.target && ans.split(' ').length === 1 && !/^(板|直方体|長穴|穴)\d*$/.test(first) && !CMD_VERBS.includes(first) && !/^(はい|yes|y|ok)$/i.test(first)) return { cmd: `${p.cmd} 板 ${ans}` }; // 板の名前だけの答え
+  if (CMD_VERBS.includes(first) || (/^(板|直方体|長穴|穴)\d*$/.test(first) && !(p.target && first === '板'))) { S.pending = null; return { cmd: cmdText }; }
+  if (/^(はい|yes|y|ok)$/i.test(ans)) {
+    if (!p.suggest) return { ask: '「はい」で答えられる案がありません。 足りない値を書いてください' };
+    return { cmd: `${p.cmd} ${p.suggest}` };
+  }
+  return { cmd: `${p.cmd} ${ans}` };
+}
 function cmdExec(S, text, cmdText) {
-  const r = cyRun(text, cmdText, S.ctx);
-  if (!r.ok) { cmdPush(S, cmdText, r.message, false); return r; }
-  if (r.text !== text) { S.steps.push({ cmd: cmdText, before: text, after: r.text, msg: r.message, ctxBefore: S.ctx, ctxAfter: r.ctx }); S.redo.length = 0; }
+  const a = cmdAnswer(S, cmdText);
+  if (a.ask) { const r = cyRefuse('ASK', a.ask); cmdPush(S, cmdText, r.message, false); return r; }
+  const was = S.pending, run = a.cmd;
+  const r = cyRun(text, run, S.ctx);
+  if (!r.ok) {
+    if (r.code === 'ASK' && r.ask) S.pending = r.ask;
+    else if (!was || run === cmdText) S.pending = null; // 答えが読めなかったときは、聞き返しを残す (言い直せる)
+    cmdPush(S, cmdText, r.message, false); return r;
+  }
+  S.pending = null;
+  if (r.text !== text) { S.steps.push({ cmd: run, before: text, after: r.text, msg: r.message, ctxBefore: S.ctx, ctxAfter: r.ctx }); S.redo.length = 0; }
   S.ctx = r.ctx; r.changed = cyChangedLines(text, r.text); cmdPush(S, cmdText, r.message, true);
   return r;
 }
@@ -392,7 +416,7 @@ function cmdUndo(S, text) {
   const st = S.steps[S.steps.length - 1];
   if (!st) { const r = cyRefuse('NONE', '取り消せる命令がありません'); cmdPush(S, '(取り消し)', r.message, false); return r; }
   if (text !== st.after) { const r = cyRefuse('EDITED', 'YAML が直接直されているため、命令の取り消しはできません。 YAML の欄で戻してください'); cmdPush(S, '(取り消し)', r.message, false); return r; }
-  S.steps.pop(); S.redo.push(st); S.ctx = st.ctxBefore;
+  S.steps.pop(); S.redo.push(st); S.ctx = st.ctxBefore; S.pending = null;
   const message = `命令「${st.cmd}」を取り消しました`; cmdPush(S, '(取り消し)', message, true);
   return { ok: true, text: st.before, message, changed: cyChangedLines(st.after, st.before) };
 }
@@ -400,7 +424,7 @@ function cmdRedo(S, text) {
   const st = S.redo[S.redo.length - 1];
   if (!st) { const r = cyRefuse('NONE', 'やり直せる命令がありません'); cmdPush(S, '(やり直し)', r.message, false); return r; }
   if (text !== st.before) { const r = cyRefuse('EDITED', 'YAML が直接直されているため、やり直しはできません'); cmdPush(S, '(やり直し)', r.message, false); return r; }
-  S.redo.pop(); S.steps.push(st); S.ctx = st.ctxAfter;
+  S.redo.pop(); S.steps.push(st); S.ctx = st.ctxAfter; S.pending = null;
   const message = `命令「${st.cmd}」をやり直しました`; cmdPush(S, '(やり直し)', message, true);
   return { ok: true, text: st.after, message, changed: cyChangedLines(st.before, st.after) };
 }
