@@ -9,15 +9,13 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
 jobs:
   # 画面テストを Chromium / WebKit で実行する。
   # STEP/STL/DXF/IFC の出力検証 (Python) は、ブラウザに依存しないため chromium の回だけ実行する。
+  # 同時実行の制限 (concurrency) は、公開 (deploy) の手順だけにかけている。 テストは並べて走らせてよい。
   test:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -40,9 +38,12 @@ jobs:
       # 依存の取得は、配布元の一時的な障害 (apt の 403 など) で止まらないよう、再試行する。
       # テストの実行 (下の Test) は再試行しない。 テストが本当に失敗したときは、そのまま失敗にして公開しない。
       - name: Install dependencies
-        run: |
-          bash tools/retry.sh 3 npm ci
-          bash tools/ci-install-browser.sh ${{ matrix.browser }}
+        timeout-minutes: 10
+        run: bash tools/retry.sh 3 npm ci
+
+      - name: Install browser (${{ matrix.browser }})
+        timeout-minutes: 10
+        run: bash tools/ci-install-browser.sh ${{ matrix.browser }}
 
       - name: Install Python dependencies (出力検証用)
         if: matrix.browser == 'chromium'
@@ -69,6 +70,7 @@ jobs:
     if: github.event_name != 'pull_request'
     needs: test
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
@@ -84,6 +86,7 @@ jobs:
       # 実 CAD での確認用パック (STEP・DXF・IFC と手順書) を、アプリ自身で作って公開フォルダに入れる。
       # 作り方と中身の確認は、test ジョブ (tests/validate9.py) で済んでいる
       - name: Install browser (確認用パックの作成)
+        timeout-minutes: 10
         run: bash tools/ci-install-browser.sh chromium
 
       - name: Build verification pack
@@ -98,6 +101,10 @@ jobs:
   deploy:
     needs: build-pages
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write
