@@ -279,13 +279,27 @@ function renderNames() {
     });
     if (inner) html += `<h3>${E(sec.label)}</h3>${inner}`;
   });
-  $('names-body').innerHTML = html || '<p class="muted">該当する項目名がありません。</p>';
+  const ch = (dom === 'all' || dom === 'mechanical') ? cmdHelpHtml(q) : '';
+  $('names-body').innerHTML = (ch + html) || '<p class="muted">該当する項目名がありません。</p>';
+}
+/* 命令の書き方 (N-5): 命令用の列 (CMD_COLS など) から自動で作る */
+function cmdHelpHtml(q) {
+  const h = cmdHelp(), has = (t) => !q || t.toLowerCase().includes(q);
+  let out = '';
+  const verbs = h.verbs.filter((v) => has(`${v.n} ${v.text}`)), words = h.words.filter((w) => has(`${w.n} ${w.text}`));
+  if (verbs.length || words.length) out += `<h4>動作と言葉</h4><table><thead><tr><th>言葉</th><th>意味</th></tr></thead><tbody>${verbs.concat(words).map((v) => `<tr><td>${E(v.n)}</td><td>${E(v.text)}</td></tr>`).join('')}</tbody></table>`;
+  h.kinds.forEach((k) => {
+    const rows = k.rows.filter((r) => has(`${k.ja} ${r.names.join(' ')} ${r.key} ${r.type} ${r.rule} ${r.example}`));
+    if (rows.length) out += `<h4>${E(k.ja)}の項目 (命令での呼び名)</h4><table><thead><tr><th>項目名</th><th>値</th><th>必須・既定</th><th>書き方の例</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${E(r.names.join(' / '))}</td><td>${E(r.type)}</td><td>${E(r.rule)}</td><td><code>${E(r.example)}</code></td></tr>`).join('')}</tbody></table>`;
+  });
+  return out ? `<section id="cmd-help-sec"><h3>命令の書き方 (日本語の 1 文)</h3><p class="muted">「動作 対象 指定」の形です (動作は省略できます)。 全角の数字・＝も使えます。 大きさは 100×50×10 のように × か x か * で区切り、単位は mm です。 このページは、項目の表から自動で作っています。</p>${out}</section>` : '';
 }
 $('names-open').addEventListener('click', () => {
   $('names-domain').value = curDomain; $('names-q').value = '';
   $('names-samples').innerHTML = JA_SAMPLE_BUTTONS.map(([k, l]) => `<button type="button" data-ja="${k}">${E(l)}</button>`).join(' ');
   renderNames(); $('names').showModal();
 });
+$('cmd-help').addEventListener('click', () => { $('names-domain').value = 'mechanical'; $('names-q').value = ''; $('names-samples').innerHTML = JA_SAMPLE_BUTTONS.map(([k, l]) => `<button type="button" data-ja="${k}">${E(l)}</button>`).join(' '); renderNames(); $('names').showModal(); const sec = $('cmd-help-sec'); if (sec) sec.scrollIntoView(); });
 $('names-domain').addEventListener('change', renderNames);
 $('names-q').addEventListener('input', renderNames);
 $('names-samples').addEventListener('click', (e) => {
@@ -1068,6 +1082,6 @@ window.__cad = {
   run, goStep, kernelExport, interferenceFor, floatingParts,
   // 干渉の計算が終わるまで待つ (テスト用)
   settled: async () => { for (let i = 0; i < 2000 && wf && ((wf.interference && wf.interference.state === 'pending') || (wf.drawings && wf.drawings.some((x) => x.d.state === 'pending'))); i++) await new Promise((r) => setTimeout(r, 30)); }, kernelModelOf, get cur() { return cur; }, get wf() { return wf; }, store, toDXF, toDXFText, dxfUnencodable, dxfSjisText, DXF_FORMATS, toSTL, makeZip, sheetSVG,
-  parseMech, holeSteps, parseFeatures, expandMech, expandedText, featureParts, FACE_NAMES, solidsOf, buildDrawing, sectionFor, buildSectionDrawing, collinearReduce, parseSections, build3dMech, conformPolys, buildScene, buildWorkflow, stepHeader, toIFC, jsyaml, hashSpec, SAMPLES_JA, namesMarkdown, NAME_TITLES, NAME_SECTIONS, normalizeSpec, loadSpec, translateNames, inputNotices, NAME_TABLES, NAME_GRAPH, parseCommand, cyRun, cmdSession, cmdExec, cmdUndo, cmdRedo, cyChangedLines, cmdNormalize, CMD_NAMES, CMD_COLS, CMD_OUT, CMD_KIND, CMD_VERBS, CMD_WORDS, CMD_KIND_TABLE, CMD_TABLES,
+  parseMech, holeSteps, parseFeatures, expandMech, expandedText, featureParts, FACE_NAMES, solidsOf, buildDrawing, sectionFor, buildSectionDrawing, collinearReduce, parseSections, build3dMech, conformPolys, buildScene, buildWorkflow, stepHeader, toIFC, jsyaml, hashSpec, SAMPLES_JA, namesMarkdown, cmdHelp, NAME_TITLES, NAME_SECTIONS, normalizeSpec, loadSpec, translateNames, inputNotices, NAME_TABLES, NAME_GRAPH, parseCommand, cyRun, cmdSession, cmdExec, cmdUndo, cmdRedo, cyChangedLines, cmdNormalize, CMD_NAMES, CMD_COLS, CMD_OUT, CMD_KIND, CMD_VERBS, CMD_WORDS, CMD_KIND_TABLE, CMD_TABLES,
   samples: { single: SAMPLES.mechanical, assembly: SAMPLE_ASM, shape: SAMPLE_FEAT, holes: SAMPLE_HOLES, sketch: SAMPLE_SK, arch: SAMPLES.architecture },
 };
