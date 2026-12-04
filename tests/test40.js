@@ -47,6 +47,8 @@ const fs = require('fs');
       if (c.def !== null && c.def !== undefined && !okEg({ ...c, eg: c.def })) bad.shape.push(`${k}: 既定値 ${JSON.stringify(c.def)} が型に合わない`);
       if (!okEg(c)) bad.shape.push(`${k}: 例の値 ${JSON.stringify(c.eg)} が型に合わない`);
       if (['pos', 'vec2', 'vec3'].includes(c.type) !== (c.unit !== '')) bad.shape.push(`${k}: 単位と型が合わない`);
+      if ((c.type === 'vec2' || c.type === 'vec3') && !['pos', 'coord'].includes(c.elem)) bad.shape.push(`${k}: elem が pos か coord でない`);
+      if (c.elem === 'pos' && Array.isArray(c.eg) && c.eg.some((v) => !(v > 0))) bad.shape.push(`${k}: elem が pos なのに例の値に 0 以下がある`);
       if (c.type === 'enum' && !(c.values && c.values.length)) bad.shape.push(`${k}: values がない`);
       (c.need || []).forEach((n) => { if (!T[t].some((x) => x[0] === n)) bad.shape.push(`${k}: need の ${n} が表にない`); });
       if (!c.cmd || !c.cmd.length) bad.shape.push(`${k}: 呼び名がない`);

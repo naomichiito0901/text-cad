@@ -499,6 +499,7 @@ function namesMarkdown() {
  *     req  : true (必須) / false (省略できる) / 'unlessThread' (ねじを指定しないときは必須)
  *     def  : 省略したときの値 (null は既定値なし。 name は自動で付く)
  *     need : 一緒に指定が要る項目 (英語名)
+ *     elem : 並び (vec) の要素の種類  pos (0 より大きい数) / coord (座標。 0・負も可)
  *     eg   : 例の値 (テストで、実際に読めることを確かめる)
  *     cmd  : 命令での呼び名。 i は、値が並び (vec) のときの何番目か (0 から)。 clear は、その項目を消す言葉 (値なし)
  *   命令の対象にしない行は、CMD_OUT に理由を書く (表のすべての行が、CMD_COLS か CMD_OUT のどちらかにある。 テストで確かめる)
@@ -512,15 +513,15 @@ const CMD_WORDS = { // 値を持たない言葉
 };
 const CMD_COLS = {
   'solid.name': { type: 'name', unit: '', req: false, def: null, eg: 'base', cmd: [{ n: '名前' }] },
-  'solid.size': { type: 'vec3', unit: 'mm', req: true, def: null, eg: [100, 50, 10], cmd: [{ n: '大きさ' }, { n: '幅', i: 0 }, { n: '奥行', i: 1 }, { n: '高さ', i: 2 }] },
-  'solid.at': { type: 'vec3', unit: 'mm', req: false, def: [0, 0, 0], eg: [5, 6, 7], cmd: [{ n: '位置' }, { n: 'x', i: 0 }, { n: 'y', i: 1 }, { n: 'z', i: 2 }] },
+  'solid.size': { type: 'vec3', elem: 'pos', unit: 'mm', req: true, def: null, eg: [100, 50, 10], cmd: [{ n: '大きさ' }, { n: '幅', i: 0 }, { n: '奥行', i: 1 }, { n: '高さ', i: 2 }] },
+  'solid.at': { type: 'vec3', elem: 'coord', unit: 'mm', req: false, def: [0, 0, 0], eg: [5, 6, 7], cmd: [{ n: '位置' }, { n: 'x', i: 0 }, { n: 'y', i: 1 }, { n: 'z', i: 2 }] },
   'solid.finish': { type: 'text', unit: '', req: false, def: null, eg: 'Ra 1.6', cmd: [{ n: '仕上げ' }] },
   'solid.corner_radius': { type: 'pos', unit: 'mm', req: false, def: null, eg: 2, cmd: [{ n: '角R' }] },
   'solid.chamfer': { type: 'pos', unit: 'mm', req: false, def: null, eg: 1, cmd: [{ n: '上面取り' }] },
   'solid.chamfer_bottom': { type: 'pos', unit: 'mm', req: false, def: null, eg: 1, cmd: [{ n: '下面取り' }] },
   'hole_p.target': { type: 'ref', unit: '', req: true, def: null, eg: 'base', cmd: [{ n: '板' }] }, // 省略したときは、命令側が「直前に触った板」を補う (YAML には必ず書く)
   'hole_p.diameter': { type: 'pos', unit: 'mm', req: 'unlessThread', def: null, eg: 6, cmd: [{ n: '直径' }] },
-  'hole_p.at': { type: 'vec2', unit: 'mm', req: true, def: null, eg: [20, 25], cmd: [{ n: '位置' }, { n: 'x', i: 0 }, { n: 'y', i: 1 }] },
+  'hole_p.at': { type: 'vec2', elem: 'coord', unit: 'mm', req: true, def: null, eg: [20, 25], cmd: [{ n: '位置' }, { n: 'x', i: 0 }, { n: 'y', i: 1 }] },
   'hole_p.fit': { type: 'text', unit: '', req: false, def: null, eg: 'H7', cmd: [{ n: 'はめあい' }] },
   'hole_p.tol': { type: 'text', unit: '', req: false, def: null, eg: 'H8', cmd: [{ n: '公差' }] },
   'hole_p.depth': { type: 'pos', unit: 'mm', req: false, def: null, eg: 5, cmd: [{ n: '深さ' }, { n: '貫通', clear: true }] },
@@ -535,7 +536,7 @@ const CMD_COLS = {
   'slot_p.target': { type: 'ref', unit: '', req: true, def: null, eg: 'base', cmd: [{ n: '板' }] },
   'slot_p.width': { type: 'pos', unit: 'mm', req: true, def: null, eg: 8, cmd: [{ n: '幅' }] },
   'slot_p.length': { type: 'pos', unit: 'mm', req: true, def: null, eg: 28, cmd: [{ n: '長さ' }] },
-  'slot_p.at': { type: 'vec2', unit: 'mm', req: true, def: null, eg: [50, 25], cmd: [{ n: '位置' }, { n: 'x', i: 0 }, { n: 'y', i: 1 }] },
+  'slot_p.at': { type: 'vec2', elem: 'coord', unit: 'mm', req: true, def: null, eg: [50, 25], cmd: [{ n: '位置' }, { n: 'x', i: 0 }, { n: 'y', i: 1 }] },
   'slot_p.dir': { type: 'enum', values: ['x', 'y'], unit: '', req: false, def: 'x', eg: 'y', cmd: [{ n: '向き' }] },
 };
 const CMD_OUT = { // 命令の対象にしない行と、その理由
