@@ -124,7 +124,7 @@ check('読めない文は、結果に specs を持たない (反映できない)
 // 全角の空白だけ・コメントのような文
 check('空白だけの文は、読めない', parse('　 ', {}).code === 'EMPTY');
 // 表のすべての呼び名が、実際に読める (1 つずつ、種類ごと)
-const T = { box: '板', hole: '穴', slot: '長穴' }, eg = (c) => (Array.isArray(c.eg) ? c.eg.join(',') : /\s/.test(String(c.eg)) ? `「${c.eg}」` : String(c.eg));
+const T = { box: '板', cylinder: '円柱', hole: '穴', slot: '長穴' }, eg = (c) => (Array.isArray(c.eg) ? c.eg.join(',') : /\s/.test(String(c.eg)) ? `「${c.eg}」` : String(c.eg));
 const all = [];
 Object.keys(ctx.CMD_NAMES).forEach((kind) => ctx.CMD_NAMES[kind].forEach((e) => {
   if (e.word) return;

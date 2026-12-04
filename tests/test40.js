@@ -65,7 +65,7 @@ const fs = require('fs');
     const verbs = A.CMD_VERBS, words = Object.keys(A.CMD_WORDS), kindNouns = Object.values(A.CMD_KIND).flat();
     Object.entries(A.CMD_TABLES).forEach(([kind, t]) => {
       const seen = new Map();
-      Object.keys(C).filter((k) => k.startsWith(t + '.')).forEach((k) => (C[k].cmd || []).forEach((m) => {
+      A.cmdColsOf(kind).forEach((k) => (C[k].cmd || []).forEach((m) => {
         const full = m.n;
         if (seen.has(full)) bad.names.push(`${kind}: 呼び名 ${full} が ${seen.get(full)} と ${k} で重なる`); seen.set(full, k);
         if (verbs.includes(full)) bad.names.push(`${k}: 呼び名 ${full} が動作の言葉と同じ`);
@@ -90,12 +90,13 @@ const fs = require('fs');
     };
     const parse = (kind, body) => { try { return JSON.stringify(A.parseMech(mk(kind, body))); } catch (e) { return 'ERR:' + e.message; } };
     const tableOf = (kind) => A.CMD_TABLES[kind];
-    const only = (kind) => Object.entries(C).filter(([k]) => k.startsWith(tableOf(kind) + '.')).map(([k, c]) => [k.split('.')[1], c]);
+    const only = (kind) => A.cmdColsOf(kind).map((k) => [k.split('.')[1], C[k]]);
     const withNeeds = (kind, key, c, body) => { body = { ...body, [key]: c.eg }; (c.need || []).forEach((n) => { body[n] = C[tableOf(kind) + '.' + n].eg; }); return body; };
     Object.keys(A.CMD_TABLES).forEach((kind) => {
       const cols = only(kind);
       const required = {}; cols.forEach(([key, c]) => { if (c.req === true) required[key] = c.eg; if (c.req === 'unlessThread') required[key] = c.eg; });
       if (kind === 'box') required.name = 'base'; // 板の識別名は、穴の対象に使う
+      if (kind === 'cylinder') required.name = 'boss'; // 円柱の識別名は、板 base と重ならない
       // 必須だけで読める。 穴は、板が要る対象 (target) に、板の名前を使う
       const fixRef = (b) => { if ('target' in b) b.target = 'base'; return b; };
       const r0 = parse(kind, fixRef({ ...required }));
